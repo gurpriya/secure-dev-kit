@@ -1,0 +1,308 @@
+{
+  "schema_version": "1.0",
+  "app": {
+    "name": "customer-portal",
+    "repo": "git@git.example.invalid:acme/customer-portal.git",
+    "team": "Web",
+    "commit": "3a12917",
+    "branch": "main",
+    "scanned_at": "2026-12-04T10:00:00Z",
+    "scope": "full repository",
+    "auditor": "secure-code-auditor 1.0",
+    "tools": [
+      "semgrep",
+      "osv-scanner",
+      "gitleaks",
+      "trivy"
+    ],
+    "compliance_targets": [
+      "SOC 2"
+    ]
+  },
+  "findings": [
+    {
+      "id": "SCA-2026-201",
+      "fingerprint": "c7ac1491def88334",
+      "title": "S3 bucket allows public read",
+      "severity": "critical",
+      "confidence": "possible",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-284"
+      ],
+      "locations": [
+        {
+          "file": "infra/s3.tf",
+          "line": 208
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-10-07",
+      "last_seen": "2026-12-07"
+    },
+    {
+      "id": "SCA-2026-202",
+      "fingerprint": "fc132d0d113db17d",
+      "title": "Any user can read any invoice (missing ownership check)",
+      "severity": "low",
+      "confidence": "confirmed",
+      "category": "A01:2025 Broken Access Control",
+      "cwe": [
+        "CWE-639"
+      ],
+      "locations": [
+        {
+          "file": "src/routes/invoices.ts",
+          "line": 230
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-07",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "1c2442f",
+        "pr": "https://git.example.invalid/customer-portal/pull/224",
+        "test": "tests/security/test_1.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-203",
+      "fingerprint": "26b94c7f9118bb16",
+      "title": "SSRF in webhook URL fetcher reaches cloud metadata",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "category": "A01:2025 Broken Access Control",
+      "cwe": [
+        "CWE-918"
+      ],
+      "locations": [
+        {
+          "file": "src/webhooks/fetch.py",
+          "line": 191
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-24",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "1200339",
+        "pr": "https://git.example.invalid/customer-portal/pull/156",
+        "test": "tests/security/test_2.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-204",
+      "fingerprint": "f4998d7c4093f6de",
+      "title": "yaml.load on uploaded config files",
+      "severity": "low",
+      "confidence": "likely",
+      "category": "A08:2025 Software or Data Integrity Failures",
+      "cwe": [
+        "CWE-502"
+      ],
+      "locations": [
+        {
+          "file": "svc/importer.py",
+          "line": 313
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-10-12",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "7961fd9",
+        "pr": "https://git.example.invalid/customer-portal/pull/112",
+        "test": "tests/security/test_3.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-205",
+      "fingerprint": "fa529ba3fe3bfada",
+      "title": "Session cookie missing Secure and HttpOnly",
+      "severity": "high",
+      "confidence": "possible",
+      "category": "A07:2025 Authentication Failures",
+      "cwe": [
+        "CWE-614"
+      ],
+      "locations": [
+        {
+          "file": "src/session.ts",
+          "line": 250
+        }
+      ],
+      "status": "no_fix_available",
+      "first_seen": "2026-09-27",
+      "last_seen": "2026-12-07",
+      "status_reason": "No patched upstream release / vendor-controlled system.",
+      "compensating_controls": [
+        "Request size capped at gateway",
+        "Network allowlist to vendor IPs only"
+      ],
+      "next_review": "2026-12-12"
+    },
+    {
+      "id": "SCA-2026-206",
+      "fingerprint": "57b6fb7ebfeaa155",
+      "title": "No rate limit on login and OTP endpoints",
+      "severity": "high",
+      "confidence": "likely",
+      "category": "A07:2025 Authentication Failures",
+      "cwe": [
+        "CWE-307"
+      ],
+      "locations": [
+        {
+          "file": "src/auth/routes.ts",
+          "line": 250
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-07",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "842e7fc",
+        "pr": "https://git.example.invalid/customer-portal/pull/61",
+        "test": "tests/security/test_5.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-207",
+      "fingerprint": "5c9bcf35873be078",
+      "title": "Passwords hashed with unsalted SHA-256",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A04:2025 Cryptographic Failures",
+      "cwe": [
+        "CWE-916"
+      ],
+      "locations": [
+        {
+          "file": "src/users/password.go",
+          "line": 358
+        }
+      ],
+      "status": "false_positive",
+      "first_seen": "2026-09-19",
+      "last_seen": "2026-12-07",
+      "status_reason": "Input is a server-generated UUID, never user-controlled."
+    },
+    {
+      "id": "SCA-2026-208",
+      "fingerprint": "fa7f0eab4c4f9b06",
+      "title": "JWT accepted without audience check",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "category": "A07:2025 Authentication Failures",
+      "cwe": [
+        "CWE-287"
+      ],
+      "locations": [
+        {
+          "file": "src/auth/jwt.ts",
+          "line": 361
+        }
+      ],
+      "status": "accepted_risk",
+      "first_seen": "2026-10-25",
+      "last_seen": "2026-12-07",
+      "risk_acceptance": {
+        "owner": "Web lead",
+        "approved_by": "CISO",
+        "approved_on": "2026-08-09",
+        "expires": "2026-09-23",
+        "justification": "Feature scheduled for removal; exposure limited to authenticated staff."
+      }
+    },
+    {
+      "id": "SCA-2026-209",
+      "fingerprint": "c59db9165b0ee76f",
+      "title": "CORS reflects any Origin with credentials",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-942"
+      ],
+      "locations": [
+        {
+          "file": "src/server.ts",
+          "line": 277
+        }
+      ],
+      "status": "deferred",
+      "first_seen": "2026-09-19",
+      "last_seen": "2026-12-07",
+      "ticket": "SEC-897",
+      "due": "2026-10-28"
+    },
+    {
+      "id": "SCA-2026-210",
+      "fingerprint": "cfbf33609cfc8652",
+      "title": "Container runs as root with privileged: true",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-250"
+      ],
+      "locations": [
+        {
+          "file": "k8s/deployment.yaml",
+          "line": 127
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-10-07",
+      "last_seen": "2026-12-07",
+      "regressed": true
+    },
+    {
+      "id": "SCA-2026-211",
+      "fingerprint": "076b3e36bb2313f5",
+      "title": "Unpinned third-party GitHub Action",
+      "severity": "info",
+      "confidence": "confirmed",
+      "category": "A03:2025 Software Supply Chain Failures",
+      "cwe": [
+        "CWE-829"
+      ],
+      "locations": [
+        {
+          "file": ".github/workflows/release.yml",
+          "line": 148
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-09-28",
+      "last_seen": "2026-12-07",
+      "action_owner": "user",
+      "status_reason": "Needs secret rotation / cloud setting change outside code."
+    },
+    {
+      "id": "SCA-2026-212",
+      "fingerprint": "b91ee9e5efe09f07",
+      "title": "LLM output passed to shell tool without allowlist",
+      "severity": "medium",
+      "confidence": "likely",
+      "category": "LLM05:2025 Improper Output Handling",
+      "cwe": [
+        "CWE-78"
+      ],
+      "locations": [
+        {
+          "file": "agent/tools.py",
+          "line": 191
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-17",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "3870380",
+        "pr": "https://git.example.invalid/customer-portal/pull/102",
+        "test": "tests/security/test_11.py::test_regression"
+      }
+    }
+  ]
+}

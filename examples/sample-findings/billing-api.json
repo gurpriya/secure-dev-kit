@@ -1,0 +1,399 @@
+{
+  "schema_version": "1.0",
+  "app": {
+    "name": "billing-api",
+    "repo": "git@git.example.invalid:acme/billing-api.git",
+    "team": "Payments",
+    "commit": "2eae05c",
+    "branch": "main",
+    "scanned_at": "2026-12-05T10:00:00Z",
+    "scope": "full repository",
+    "auditor": "secure-code-auditor 1.0",
+    "tools": [
+      "semgrep",
+      "osv-scanner",
+      "gitleaks",
+      "trivy"
+    ],
+    "compliance_targets": [
+      "PCI DSS 4.0.1",
+      "SOC 2"
+    ]
+  },
+  "findings": [
+    {
+      "id": "SCA-2026-101",
+      "fingerprint": "8d116ece1738f7d9",
+      "title": "Passwords hashed with unsalted SHA-256",
+      "severity": "low",
+      "confidence": "possible",
+      "category": "A04:2025 Cryptographic Failures",
+      "cwe": [
+        "CWE-916"
+      ],
+      "locations": [
+        {
+          "file": "src/users/password.go",
+          "line": 35
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-12",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "f28c105",
+        "pr": "https://git.example.invalid/billing-api/pull/164",
+        "test": "tests/security/test_0.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-102",
+      "fingerprint": "0cb1e29c658cda14",
+      "title": "SSRF in webhook URL fetcher reaches cloud metadata",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "category": "A01:2025 Broken Access Control",
+      "cwe": [
+        "CWE-918"
+      ],
+      "locations": [
+        {
+          "file": "src/webhooks/fetch.py",
+          "line": 28
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-11-10",
+      "last_seen": "2026-12-07",
+      "compliance": [
+        "PCI DSS 6.2.4",
+        "SOC 2 CC7.1"
+      ],
+      "action_owner": "user",
+      "status_reason": "Needs secret rotation / cloud setting change outside code.",
+      "regressed": true
+    },
+    {
+      "id": "SCA-2026-103",
+      "fingerprint": "d0eda82f8f6d0558",
+      "title": "Stack traces returned to clients on error",
+      "severity": "high",
+      "confidence": "confirmed",
+      "category": "A10:2025 Mishandling of Exceptional Conditions",
+      "cwe": [
+        "CWE-209"
+      ],
+      "locations": [
+        {
+          "file": "src/middleware/errors.ts",
+          "line": 57
+        }
+      ],
+      "status": "fix_pending",
+      "first_seen": "2026-11-03",
+      "last_seen": "2026-12-07",
+      "compliance": [
+        "PCI DSS 6.2.4",
+        "SOC 2 CC7.1"
+      ],
+      "status_reason": "Fix and regression test written; waiting for the test run in CI",
+      "fix": {
+        "commit": "uncommitted",
+        "test": "tests/security/test_103.py",
+        "verification": "test written, not executed; run in CI"
+      },
+      "history": [
+        {
+          "date": "2026-12-05",
+          "from": "open",
+          "to": "fix_pending",
+          "by": "secure-code-auditor",
+          "note": "fix written"
+        }
+      ]
+    },
+    {
+      "id": "SCA-2026-104",
+      "fingerprint": "34b9b5df9e7769b1",
+      "title": "SQL built with string concatenation in search",
+      "severity": "high",
+      "confidence": "possible",
+      "category": "A05:2025 Injection",
+      "cwe": [
+        "CWE-89"
+      ],
+      "locations": [
+        {
+          "file": "src/db/search.ts",
+          "line": 353
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-09-20",
+      "last_seen": "2026-12-07",
+      "compliance": [
+        "PCI DSS 6.2.4",
+        "SOC 2 CC7.1"
+      ]
+    },
+    {
+      "id": "SCA-2026-105",
+      "fingerprint": "cb5c74273f98e277",
+      "title": "JWT accepted without audience check",
+      "severity": "low",
+      "confidence": "confirmed",
+      "category": "A07:2025 Authentication Failures",
+      "cwe": [
+        "CWE-287"
+      ],
+      "locations": [
+        {
+          "file": "src/auth/jwt.ts",
+          "line": 362
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-10-27",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "14f4733",
+        "pr": "https://git.example.invalid/billing-api/pull/344",
+        "test": "tests/security/test_4.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-106",
+      "fingerprint": "57ee05cde00902c7",
+      "title": "Stored XSS via dangerouslySetInnerHTML on comments",
+      "severity": "medium",
+      "confidence": "possible",
+      "category": "A05:2025 Injection",
+      "cwe": [
+        "CWE-79"
+      ],
+      "locations": [
+        {
+          "file": "web/components/Comment.tsx",
+          "line": 152
+        }
+      ],
+      "status": "fix_pending",
+      "first_seen": "2026-11-18",
+      "last_seen": "2026-12-07",
+      "action_owner": "user",
+      "status_reason": "Fix and regression test written; waiting for the test run in CI and for the API key to be rotated",
+      "fix": {
+        "commit": "uncommitted",
+        "test": "tests/security/test_106.py",
+        "verification": "test written, not executed; run in CI"
+      },
+      "history": [
+        {
+          "date": "2026-12-05",
+          "from": "open",
+          "to": "fix_pending",
+          "by": "secure-code-auditor",
+          "note": "fix written"
+        }
+      ]
+    },
+    {
+      "id": "SCA-2026-107",
+      "fingerprint": "6bf46c697d2caf82",
+      "title": "No rate limit on login and OTP endpoints",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A07:2025 Authentication Failures",
+      "cwe": [
+        "CWE-307"
+      ],
+      "locations": [
+        {
+          "file": "src/auth/routes.ts",
+          "line": 347
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-18",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "c3baea9",
+        "pr": "https://git.example.invalid/billing-api/pull/335",
+        "test": "tests/security/test_6.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-108",
+      "fingerprint": "98289fcd59a54a7b",
+      "title": "S3 bucket allows public read",
+      "severity": "medium",
+      "confidence": "possible",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-284"
+      ],
+      "locations": [
+        {
+          "file": "infra/s3.tf",
+          "line": 301
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-09-30",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "119a72d",
+        "pr": "https://git.example.invalid/billing-api/pull/97",
+        "test": "tests/security/test_7.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-109",
+      "fingerprint": "10a3d6b2aa05e11a",
+      "title": "Any user can read any invoice (missing ownership check)",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A01:2025 Broken Access Control",
+      "cwe": [
+        "CWE-639"
+      ],
+      "locations": [
+        {
+          "file": "src/routes/invoices.ts",
+          "line": 379
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-10-19",
+      "last_seen": "2026-12-07"
+    },
+    {
+      "id": "SCA-2026-110",
+      "fingerprint": "e315128862c33a4f",
+      "title": "Container runs as root with privileged: true",
+      "severity": "low",
+      "confidence": "likely",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-250"
+      ],
+      "locations": [
+        {
+          "file": "k8s/deployment.yaml",
+          "line": 16
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-09-29",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "5affb22",
+        "pr": "https://git.example.invalid/billing-api/pull/136",
+        "test": "tests/security/test_9.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-111",
+      "fingerprint": "c4aaeac137dc76fb",
+      "title": "CORS reflects any Origin with credentials",
+      "severity": "high",
+      "confidence": "likely",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-942"
+      ],
+      "locations": [
+        {
+          "file": "src/server.ts",
+          "line": 71
+        }
+      ],
+      "status": "open",
+      "first_seen": "2026-10-27",
+      "last_seen": "2026-12-07",
+      "compliance": [
+        "PCI DSS 6.2.4",
+        "SOC 2 CC7.1"
+      ]
+    },
+    {
+      "id": "SCA-2026-112",
+      "fingerprint": "66d2287672fdf202",
+      "title": "yaml.load on uploaded config files",
+      "severity": "low",
+      "confidence": "likely",
+      "category": "A08:2025 Software or Data Integrity Failures",
+      "cwe": [
+        "CWE-502"
+      ],
+      "locations": [
+        {
+          "file": "svc/importer.py",
+          "line": 75
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-10-03",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "dd2e160",
+        "pr": "https://git.example.invalid/billing-api/pull/331",
+        "test": "tests/security/test_11.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-113",
+      "fingerprint": "5bd86d40fc891b4a",
+      "title": "Audit log missing for admin role changes",
+      "severity": "medium",
+      "confidence": "possible",
+      "category": "A09:2025 Security Logging and Alerting Failures",
+      "cwe": [
+        "CWE-778"
+      ],
+      "locations": [
+        {
+          "file": "src/admin/roles.ts",
+          "line": 123
+        }
+      ],
+      "status": "mitigated",
+      "first_seen": "2026-11-08",
+      "last_seen": "2026-12-07",
+      "status_reason": "Root cause remains; exploit blocked upstream.",
+      "compensating_controls": [
+        "Gateway rule blocks the payload pattern",
+        "Endpoint restricted to internal network"
+      ]
+    },
+    {
+      "id": "SCA-2026-114",
+      "fingerprint": "a8948c893b618676",
+      "title": "Mass assignment lets user set role=admin",
+      "severity": "high",
+      "confidence": "confirmed",
+      "category": "A01:2025 Broken Access Control",
+      "cwe": [
+        "CWE-915"
+      ],
+      "locations": [
+        {
+          "file": "app/controllers/users_controller.rb",
+          "line": 11
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-09-26",
+      "last_seen": "2026-12-07",
+      "compliance": [
+        "PCI DSS 6.2.4",
+        "SOC 2 CC7.1"
+      ],
+      "fix": {
+        "commit": "d4c28c2",
+        "pr": "https://git.example.invalid/billing-api/pull/351",
+        "test": "tests/security/test_13.py::test_regression"
+      }
+    }
+  ]
+}

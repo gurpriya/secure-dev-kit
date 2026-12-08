@@ -1,0 +1,219 @@
+{
+  "schema_version": "1.0",
+  "app": {
+    "name": "support-assistant",
+    "repo": "git@git.example.invalid:acme/support-assistant.git",
+    "team": "AI Platform",
+    "commit": "fe7b8ae",
+    "branch": "main",
+    "scanned_at": "2026-12-03T10:00:00Z",
+    "scope": "full repository",
+    "auditor": "secure-code-auditor 1.0",
+    "tools": [
+      "semgrep",
+      "osv-scanner",
+      "gitleaks",
+      "trivy"
+    ],
+    "compliance_targets": [
+      "SOC 2"
+    ]
+  },
+  "findings": [
+    {
+      "id": "SCA-2026-401",
+      "fingerprint": "81f98b521905d591",
+      "title": "CORS reflects any Origin with credentials",
+      "severity": "medium",
+      "confidence": "possible",
+      "category": "A02:2025 Security Misconfiguration",
+      "cwe": [
+        "CWE-942"
+      ],
+      "locations": [
+        {
+          "file": "src/server.ts",
+          "line": 292
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-11-24",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "c28ee90",
+        "pr": "https://git.example.invalid/support-assistant/pull/82",
+        "test": "tests/security/test_0.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-402",
+      "fingerprint": "816bee06f92e2339",
+      "title": "Session cookie missing Secure and HttpOnly",
+      "severity": "low",
+      "confidence": "confirmed",
+      "category": "A07:2025 Authentication Failures",
+      "cwe": [
+        "CWE-614"
+      ],
+      "locations": [
+        {
+          "file": "src/session.ts",
+          "line": 359
+        }
+      ],
+      "status": "fixed",
+      "first_seen": "2026-10-23",
+      "last_seen": "2026-12-07",
+      "fix": {
+        "commit": "73ccef0",
+        "pr": "https://git.example.invalid/support-assistant/pull/310",
+        "test": "tests/security/test_1.py::test_regression"
+      }
+    },
+    {
+      "id": "SCA-2026-403",
+      "fingerprint": "f10637ce81fc069e",
+      "title": "LLM output passed to shell tool without allowlist",
+      "severity": "info",
+      "confidence": "confirmed",
+      "category": "LLM05:2025 Improper Output Handling",
+      "cwe": [
+        "CWE-78"
+      ],
+      "locations": [
+        {
+          "file": "agent/tools.py",
+          "line": 362
+        }
+      ],
+      "status": "accepted_risk",
+      "first_seen": "2026-09-22",
+      "last_seen": "2026-12-07",
+      "risk_acceptance": {
+        "owner": "AI Platform lead",
+        "approved_by": "CISO",
+        "approved_on": "2026-08-09",
+        "expires": "2026-11-07",
+        "justification": "Feature scheduled for removal; exposure limited to authenticated staff."
+      }
+    },
+    {
+      "id": "SCA-2026-404",
+      "fingerprint": "d70a39d133dcd77f",
+      "title": "Stored XSS via dangerouslySetInnerHTML on comments",
+      "severity": "info",
+      "confidence": "possible",
+      "category": "A05:2025 Injection",
+      "cwe": [
+        "CWE-79"
+      ],
+      "locations": [
+        {
+          "file": "web/components/Comment.tsx",
+          "line": 75
+        }
+      ],
+      "status": "deferred",
+      "first_seen": "2026-10-05",
+      "last_seen": "2026-12-07",
+      "ticket": "SEC-224",
+      "due": "2026-11-23"
+    },
+    {
+      "id": "SCA-2026-405",
+      "fingerprint": "3d9a8079abd0d7fb",
+      "title": "Legacy SOAP endpoint uses TLS 1.0 (vendor system)",
+      "severity": "low",
+      "confidence": "possible",
+      "category": "A04:2025 Cryptographic Failures",
+      "cwe": [
+        "CWE-327"
+      ],
+      "locations": [
+        {
+          "file": "integrations/legacy_soap.cs",
+          "line": 42
+        }
+      ],
+      "status": "no_fix_available",
+      "first_seen": "2026-10-31",
+      "last_seen": "2026-12-07",
+      "status_reason": "No patched upstream release / vendor-controlled system.",
+      "compensating_controls": [
+        "Request size capped at gateway",
+        "Network allowlist to vendor IPs only"
+      ],
+      "next_review": "2026-11-25"
+    },
+    {
+      "id": "SCA-2026-406",
+      "fingerprint": "c6e50df2e5a3863e",
+      "title": "SQL built with string concatenation in search",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A05:2025 Injection",
+      "cwe": [
+        "CWE-89"
+      ],
+      "locations": [
+        {
+          "file": "src/db/search.ts",
+          "line": 371
+        }
+      ],
+      "status": "accepted_risk",
+      "first_seen": "2026-10-12",
+      "last_seen": "2026-12-07",
+      "risk_acceptance": {
+        "owner": "AI Platform lead",
+        "approved_by": "CISO",
+        "approved_on": "2026-08-09",
+        "expires": "2026-12-22",
+        "justification": "Feature scheduled for removal; exposure limited to authenticated staff."
+      }
+    },
+    {
+      "id": "SCA-2026-407",
+      "fingerprint": "77bd891ff7b103df",
+      "title": "GitHub Actions script injection via PR title",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "category": "A03:2025 Software Supply Chain Failures",
+      "cwe": [
+        "CWE-94"
+      ],
+      "locations": [
+        {
+          "file": ".github/workflows/triage.yml",
+          "line": 387
+        }
+      ],
+      "status": "deferred",
+      "first_seen": "2026-11-15",
+      "last_seen": "2026-12-07",
+      "ticket": "SEC-507",
+      "due": "2026-11-23"
+    },
+    {
+      "id": "SCA-2026-408",
+      "fingerprint": "3945336bd51b1815",
+      "title": "Audit log missing for admin role changes",
+      "severity": "high",
+      "confidence": "confirmed",
+      "category": "A09:2025 Security Logging and Alerting Failures",
+      "cwe": [
+        "CWE-778"
+      ],
+      "locations": [
+        {
+          "file": "src/admin/roles.ts",
+          "line": 366
+        }
+      ],
+      "status": "false_positive",
+      "first_seen": "2026-10-03",
+      "last_seen": "2026-12-07",
+      "status_reason": "Input is a server-generated UUID, never user-controlled."
+    }
+  ]
+}

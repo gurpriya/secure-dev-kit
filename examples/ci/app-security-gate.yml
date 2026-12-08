@@ -1,0 +1,180 @@
+# Put this in each APPLICATION repo as .github/workflows/security-gate.yml
+#
+# Two checks, both cheap and deterministic (no AI, no secrets):
+#   scanners         secrets (gitleaks), dependencies (osv-scanner), SAST (semgrep),
+#                    IaC/containers (trivy config) on every pull request.
+#   findings-policy  blocks merges while security-audit/findings.json has an
+#                    OVERDUE finding of a blocking severity (default: critical):
+#                      - open or fix_pending for longer than the grace period (default 7 days,
+#                        counted from first_seen; no first_seen = overdue),
+#                      - accepted_risk whose expiry has passed (or is missing),
+#                      - deferred whose due date has passed (or is missing),
+#                      - no_fix_available whose next_review date has passed,
+#                      - an unknown status.
+#                    mitigated / fixed / false_positive never block. The grace period
+#                    keeps the gate from blocking the very PR that fixes a new Critical.
+#
+# Make both jobs required checks in branch protection / a ruleset.
+#
+# Optional repo variables:
+#   SECURITY_GATE_SEVERITIES   comma list, default "critical" (e.g. "critical,high")
+#   SECURITY_GATE_GRACE_DAYS   default 7, match your fix-time policy
+#
+# Limits: the policy check reads findings from the security-findings branch, which
+# anyone with write access can push to. It stops forgetting, not a determined
+# insider; the branch history shows who changed what.
+#
+# Before using: pin each action to a full commit SHA and each image to a digest
+# (form: semgrep/semgrep@sha256:<digest>). Tags are shown for readability.
+name: security-gate
+on:
+  pull_request:          # NOT pull_request_target: fork code never gets secrets
+  push:
+    branches: [main]
+  workflow_dispatch:     # lets the nightly job run this gate on its own fix PR
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scanners:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4            # pin to full SHA
+        with:
+          fetch-depth: 0                     # history for secret scanning
+          persist-credentials: false
+
+      # Scanners run in containers as the runner user, repo mounted read-only,
+      # with no token or secret in their environment.
+      - name: Secrets (gitleaks, new commits only)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          range=""
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            range="$BASE_SHA..$HEAD_SHA"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$GITHUB_SHA"
+          fi                                 # otherwise: whole history
+          args=(git /src --redact --no-banner --verbose --exit-code 1)
+          if [ -n "$range" ]; then args+=("--log-opts=$range"); fi
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" \
+            zricethezav/gitleaks:latest "${args[@]}"
+          # Known old leaks (already rotated): add their fingerprints to .gitleaksignore.
+
+      - name: Dependencies (osv-scanner)
+        uses: google/osv-scanner-action/osv-scanner-action@v2   # pin to full SHA; verify path/inputs for your version
+        with:
+          scan-args: |-
+            -r
+            ./
+          # Fails on any known vulnerability. Record reviewed exceptions in osv-scanner.toml.
+
+      - name: SAST (semgrep, blocking rules only)
+        run: |
+          # --error fails the step on findings; exit codes >1 (scan errors) also fail.
+          # Only ERROR-severity rules block; WARNING results are left to the nightly audit.
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" -w /src \
+            semgrep/semgrep:latest \
+            semgrep scan --config p/default --config p/owasp-top-ten --severity ERROR --error --metrics=off /src
+
+      - name: IaC and containers (trivy config)
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src:ro" \
+            aquasec/trivy:latest \
+            config --cache-dir /tmp/trivy --exit-code 1 --severity CRITICAL,HIGH /src
+
+  findings-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: No overdue blocking findings in findings.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOCK_SEVERITIES: ${{ vars.SECURITY_GATE_SEVERITIES || 'critical' }}
+          GRACE_DAYS: ${{ vars.SECURITY_GATE_GRACE_DAYS || '7' }}
+        run: |
+          set -euo pipefail
+          # Source of truth: the security-findings branch (written by the nightly job),
+          # then the default branch. Never the PR's own copy: the PR author controls it.
+          f="$RUNNER_TEMP/findings.json"
+          fetch() {
+            gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$GITHUB_REPOSITORY/contents/security-audit/findings.json$1" > "$f" 2> "$RUNNER_TEMP/gh.err"
+          }
+          if fetch "?ref=security-findings"; then
+            echo "Using findings from the security-findings branch."
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/gh.err" && fetch ""; then
+            echo "Using findings from the default branch."
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/gh.err"; then
+            echo "No findings.json yet; nothing to enforce."; exit 0
+          else
+            cat "$RUNNER_TEMP/gh.err" >&2
+            echo "::error::Could not read findings.json (failing closed)."; exit 1
+          fi
+          python3 - "$f" <<'PY'
+          import datetime as dt, json, os, re, sys
+
+          def safe(s):  # finding text is data: no control chars, no workflow commands
+              return re.sub(r"[\x00-\x1f\x7f]", " ", str(s)).replace("::", ": :")[:200]
+
+          def date(s):
+              try:
+                  return dt.date.fromisoformat(str(s)[:10])
+              except ValueError:
+                  return None
+
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          findings = doc.get("findings") if isinstance(doc, dict) else None
+          if not isinstance(findings, list):
+              sys.exit("findings.json is malformed (failing closed)")
+          block = {s.strip().lower() for s in os.environ["BLOCK_SEVERITIES"].split(",") if s.strip()}
+          grace = int(os.environ["GRACE_DAYS"])
+          today = dt.datetime.now(dt.timezone.utc).date()
+
+          bad = []
+          for x in findings:
+              if not isinstance(x, dict) or x.get("severity") not in block:
+                  continue
+              st, why = x.get("status"), None
+              if st in ("open", "fix_pending"):
+                  seen = date(x.get("first_seen"))
+                  if seen is None or (today - seen).days > grace:
+                      why = f"{st} since {seen or 'missing or invalid date'} (grace {grace} days)"
+              elif st == "accepted_risk":
+                  d = date((x.get("risk_acceptance") or {}).get("expires"))
+                  if d is None or d < today:
+                      why = f"risk acceptance expired ({d or 'missing or invalid date'})"
+              elif st == "deferred":
+                  d = date(x.get("due"))
+                  if d is None or d < today:
+                      why = f"deferral overdue ({d or 'missing or invalid date'})"
+              elif st == "no_fix_available":
+                  d = date(x.get("next_review"))
+                  if d is None or d < today:
+                      why = f"review overdue ({d or 'missing or invalid date'})"
+              elif st not in ("mitigated", "fixed", "false_positive"):
+                  why = "unknown status"
+              if why:
+                  bad.append(f'{safe(x.get("id"))} [{safe(x.get("severity"))}] {safe(x.get("title"))}: {why}')
+
+          if bad:
+              print("Overdue findings block this merge:\n  " + "\n  ".join(bad))
+              print("Fix them, or have a person record a decision (deferred with due date, or "
+                    "accepted_risk with approver and expiry) in findings.json on the security-findings branch.")
+              sys.exit(1)
+          print(f"OK: no overdue findings of severity {sorted(block)}")
+          PY
