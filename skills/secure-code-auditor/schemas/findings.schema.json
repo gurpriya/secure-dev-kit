@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/secure-dev-kit/findings.schema.json",
+  "title": "Security findings for one application",
+  "description": "Format of security-audit/findings.json. Status-dependent requirements follow skills/secure-code-auditor/references/findings-lifecycle.md. Fields starting with '_' and 'summary'/'app_key' are added by scripts/aggregate_findings.py and are not part of an audit's output.",
+  "type": "object",
+  "required": ["schema_version", "app", "findings"],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "app": {
+      "type": "object",
+      "required": ["name", "scanned_at"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "repo": { "type": "string", "description": "Used as the application's identity when aggregating; two apps with the same name but different repos are kept apart." },
+        "team": { "type": "string" },
+        "commit": { "type": "string" },
+        "branch": { "type": "string" },
+        "scanned_at": { "type": "string", "format": "date-time", "description": "RFC 3339 with offset, e.g. 2026-12-07T14:03:00Z" },
+        "scope": { "type": "string" },
+        "auditor": { "type": "string" },
+        "tools": { "type": "array", "items": { "type": "string" } },
+        "compliance_targets": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    }
+  },
+  "$defs": {
+    "status": { "enum": ["open", "fixed", "mitigated", "accepted_risk", "no_fix_available", "deferred", "false_positive", "fix_pending"] },
+    "date": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "nonEmpty": { "type": "string", "minLength": 1 },
+    "finding": {
+      "type": "object",
+      "required": ["id", "title", "severity", "status"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Stable across re-audits, unique within the file." },
+        "fingerprint": { "type": "string" },
+        "title": { "type": "string", "minLength": 1 },
+        "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+        "confidence": { "enum": ["confirmed", "likely", "possible"] },
+        "category": { "type": "string" },
+        "cwe": { "type": "array", "items": { "type": "string" } },
+        "asvs": { "type": "array", "items": { "type": "string" } },
+        "compliance": { "type": "array", "items": { "type": "string" } },
+        "locations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file"],
+            "properties": { "file": { "type": "string" }, "line": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "status": { "$ref": "#/$defs/status" },
+        "status_reason": { "type": "string" },
+        "action_owner": { "type": "string", "description": "\"user\" when a person must act outside code (rotate a key, change an org setting)." },
+        "compensating_controls": { "type": "array", "items": { "type": "string" } },
+        "fix": {
+          "type": "object",
+          "properties": {
+            "commit": { "type": "string" },
+            "pr": { "type": "string" },
+            "test": { "type": "string" },
+            "verification": { "type": "string" },
+            "files": { "type": "array", "items": { "type": "string" }, "description": "Files changed by the fix. Required by the skill when commit is \"uncommitted\" (no git, or an uncommitted working tree)." },
+            "check": { "type": "string", "description": "Optional. One command or test id that shows the weakness is gone (a grep that must print nothing, or the regression test). verify and nightly runs re-run it." }
+          }
+        },
+        "risk_acceptance": {
+          "type": "object",
+          "properties": {
+            "owner": { "type": "string" },
+            "approved_by": { "type": "string" },
+            "approved_on": { "type": "string", "format": "date" },
+            "expires": { "type": "string", "format": "date" },
+            "justification": { "type": "string" }
+          }
+        },
+        "ticket": { "type": "string" },
+        "due": { "$ref": "#/$defs/date" },
+        "next_review": { "$ref": "#/$defs/date" },
+        "regressed": { "type": "boolean", "description": "true when a previously fixed finding was found again." },
+        "first_seen": { "$ref": "#/$defs/date" },
+        "last_seen": { "$ref": "#/$defs/date" },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["date"],
+            "$comment": "Either a status change (to, usually with from) or a note-only entry (note, no from/to) for a change that is not a status change, such as confidence likely -> confirmed.",
+            "anyOf": [
+              { "required": ["to"] },
+              { "required": ["note"], "properties": { "note": { "$ref": "#/$defs/nonEmpty" } } }
+            ],
+            "properties": {
+              "date": { "type": "string" },
+              "from": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/status" }] },
+              "to": { "$ref": "#/$defs/status" },
+              "by": { "type": "string" },
+              "note": { "type": "string" }
+            }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "fixed" } }, "required": ["status"] },
+          "then": { "required": ["fix"],
+                    "properties": { "fix": {
+                      "$comment": "evidence: (commit OR verification) AND (test OR verification)",
+                      "anyOf": [
+                        { "required": ["verification"], "properties": { "verification": { "$ref": "#/$defs/nonEmpty" } } },
+                        { "required": ["commit", "test"], "properties": { "commit": { "$ref": "#/$defs/nonEmpty" }, "test": { "$ref": "#/$defs/nonEmpty" } } }
+                      ] } } } },
+        { "if": { "properties": { "status": { "const": "accepted_risk" } }, "required": ["status"] },
+          "then": { "required": ["risk_acceptance"],
+                    "properties": { "risk_acceptance": {
+                      "required": ["owner", "approved_by", "approved_on", "expires", "justification"],
+                      "properties": {
+                        "owner": { "$ref": "#/$defs/nonEmpty" },
+                        "approved_by": { "$ref": "#/$defs/nonEmpty" },
+                        "approved_on": { "$ref": "#/$defs/nonEmpty" },
+                        "expires": { "$ref": "#/$defs/nonEmpty" },
+                        "justification": { "$ref": "#/$defs/nonEmpty" } } } } } },
+        { "if": { "properties": { "status": { "enum": ["mitigated", "no_fix_available", "false_positive", "fix_pending"] } }, "required": ["status"] },
+          "then": { "required": ["status_reason"], "properties": { "status_reason": { "$ref": "#/$defs/nonEmpty" } } } },
+        { "if": { "properties": { "status": { "enum": ["mitigated", "no_fix_available"] } }, "required": ["status"] },
+          "then": { "required": ["compensating_controls"], "properties": { "compensating_controls": { "minItems": 1 } } } },
+        { "if": { "properties": { "status": { "enum": ["open", "fix_pending", "deferred", "no_fix_available", "accepted_risk", "mitigated"] } }, "required": ["status"] },
+          "then": { "required": ["first_seen"] } },
+        { "if": { "properties": { "status": { "const": "fix_pending" } }, "required": ["status"] },
+          "then": { "required": ["fix"], "$comment": "fix written but not yet verified, deployed, or waiting on a human action; status_reason says what it waits for" } },
+        { "if": { "properties": { "status": { "const": "no_fix_available" } }, "required": ["status"] },
+          "then": { "required": ["next_review"] } },
+        { "if": { "properties": { "status": { "const": "deferred" } }, "required": ["status"] },
+          "then": { "required": ["due"], "$comment": "ticket is recommended, not required" } }
+      ]
+    }
+  }
+}

@@ -1,0 +1,363 @@
+# Put this in each APPLICATION repo as .github/workflows/nightly-security-audit.yml
+#
+# What it does
+#   Nightly (Mon-Sat): scanners + Claude in "nightly" mode. Re-checks every known
+#     finding, audits only what changed since the last audit, picks up new CVEs in
+#     dependencies, and makes safe fixes.
+#   Weekly (Sunday): a full audit of the whole repo.
+#   Results: security-audit/findings.json + the dated report are committed to the
+#     `security-findings` branch every run (one commit per run, history kept), so
+#     the dashboard is current even when nobody merges anything.
+#   Fixes: code changes go to ONE pull request (branch security-audit/nightly) for a
+#     human to review. Nothing is ever merged automatically.
+#   Raw scanner output: uploaded as the `scan-evidence` workflow artifact (30 days).
+#     It is never committed.
+#
+# How it is split (least privilege)
+#   audit   : read-only token. Runs the scanners (no secrets) and Claude. Even if
+#             repo content tricks Claude, this job cannot push or open PRs.
+#   publish : write token, but runs no scanners and no AI. It validates the audit
+#             output, commits findings to `security-findings`, and opens the fix PR.
+#
+# One-time setup per repo
+#   1. PRIVATE repos only. Artifacts and the security-findings branch are readable
+#      by anyone who can read the repo; on a public repo that publishes your
+#      open vulnerabilities.
+#   2. Commit the skill into the repo:  ./scripts/install.sh --project <app-repo>
+#      (CI can't see anyone's personal ~/.claude/skills.)
+#   3. Secret ANTHROPIC_API_KEY (or use Bedrock/Vertex/Foundry via OIDC, see
+#      https://code.claude.com/docs/en/github-actions-cloud-providers).
+#   4. Settings > Actions > General > Workflow permissions: allow GitHub Actions to
+#      create and approve pull requests (needed for the fix PR).
+#   5. Optional repo variables:
+#        SECURITY_TEST_RULE      permission rule for the test command so Claude can
+#                                prove fixes, e.g.  Bash(npm test *)  or  Bash(pytest *)
+#                                Note: this runs repo code inside the Claude job.
+#        SECURITY_AUDIT_MODEL    default claude-sonnet-5-5 (claude-opus-5-5 costs more)
+#        SECURITY_GATE_WORKFLOW  file name of the PR gate, default security-gate.yml
+#   6. Pin every action to a full commit SHA and every image to a digest before
+#      enabling (form: image@sha256:<digest>). Tags are shown for readability only.
+#
+# Verify on the first run: the model ID, that --max-budget-usd and --permission-mode
+# pass through claude_args as expected, and that the action starts with the
+# read-only token (check the job log).
+name: nightly-security-audit
+
+on:
+  schedule:
+    - cron: "30 2 * * 1-6"   # nightly, incremental
+    - cron: "30 2 * * 0"     # Sunday, full audit
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "nightly or full"
+        default: nightly
+        type: choice
+        options: [nightly, full]
+
+permissions: {}          # each job asks only for what it needs
+
+concurrency:
+  group: nightly-security-audit
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Sunday's cron -> full. Manual run -> the chosen input. Anything else -> nightly.
+  MODE: ${{ github.event.schedule == '30 2 * * 0' && 'full' || inputs.mode || 'nightly' }}
+  OUT: .security-tool-output        # raw scanner output; never committed
+  FIX_BRANCH: security-audit/nightly
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read     # read-only: Claude's job can't push, even if prompt-injected
+      id-token: write    # required by claude-code-action auth (and cloud-provider OIDC)
+    steps:
+      - uses: actions/checkout@v4                    # pin to full SHA
+        with:
+          fetch-depth: 0                             # history for secrets + "changed since last audit"
+          persist-credentials: false                 # no token left in .git/config for later steps
+
+      - name: Restore last findings (source of truth for stable IDs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p security-audit "$OUT"
+          echo "/$OUT/" >> .git/info/exclude
+          git switch -q -C "$FIX_BRANCH"             # local only; the skill never pushes
+          prev="$RUNNER_TEMP/prev-findings.json"
+          if gh api -H "Accept: application/vnd.github.raw" \
+               "repos/$GITHUB_REPOSITORY/contents/security-audit/findings.json?ref=security-findings" \
+               > "$prev" 2> "$RUNNER_TEMP/gh.err"; then
+            if python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$prev"; then
+              cp "$prev" security-audit/findings.json
+              python3 -c 'import json,sys; print((json.load(open(sys.argv[1], encoding="utf-8")).get("app") or {}).get("scanned_at",""))' \
+                "$prev" > "$RUNNER_TEMP/prev-scanned-at"
+              echo "Restored findings from the security-findings branch."
+              # The fix plan carries the human-action checklist (and its ticks): restore it so the run updates it in place.
+              gh api -H "Accept: application/vnd.github.raw" \
+                "repos/$GITHUB_REPOSITORY/contents/security-audit/FIX_PLAN.md?ref=security-findings" \
+                > security-audit/FIX_PLAN.md 2>/dev/null || rm -f security-audit/FIX_PLAN.md
+            else
+              echo "::warning::findings.json on security-findings is not valid JSON; starting from the repo copy."
+            fi
+          elif grep -q "HTTP 404" "$RUNNER_TEMP/gh.err"; then
+            echo "No published findings yet (first run). Using the repo copy if there is one."
+          else
+            cat "$RUNNER_TEMP/gh.err" >&2
+            echo "::error::Could not read previous findings; stopping so finding IDs are not reset."
+            exit 1
+          fi
+
+      # Deterministic scanners run here, not inside Claude, so Claude needs no network
+      # or install permissions. No secrets are passed to these containers. They run as
+      # the runner user (no root-owned files) with the repo mounted read-only.
+      # Pin each image to a digest, e.g. zricethezav/gitleaks@sha256:<digest>.
+      - name: Scanners (results are leads for Claude to verify)
+        run: |
+          set -uo pipefail                           # one scanner failing must not stop the others
+          u="$(id -u):$(id -g)"
+          run() { docker run --rm --user "$u" -e HOME=/tmp -v "$PWD:/src:ro" -v "$PWD/$OUT:/out" "$@"; }
+          run zricethezav/gitleaks:latest \
+            git /src --redact --no-banner --exit-code 0 --report-format json --report-path /out/gitleaks.json \
+            || echo "::warning::gitleaks did not complete"
+          # osv-scanner exits 1 when it finds vulnerabilities; that is expected here.
+          run ghcr.io/google/osv-scanner:latest \
+            scan source -r /src --format json --output /out/osv.json || true   # verify flags for your version
+          run semgrep/semgrep:latest \
+            semgrep scan --config p/default --config p/owasp-top-ten --metrics=off \
+              --exclude "$OUT" --json -o /out/semgrep.json /src \
+            || echo "::warning::semgrep did not complete"
+          run aquasec/trivy:latest \
+            config --cache-dir /tmp/trivy --skip-dirs "/src/$OUT" --format json -o /out/trivy-config.json /src \
+            || echo "::warning::trivy did not complete"
+          ls -l "$OUT"
+
+      - name: Claude security audit
+        id: claude
+        continue-on-error: true                      # the next step decides whether the output is usable
+        uses: anthropics/claude-code-action@v1       # pin to full SHA
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}          # this job's read-only token
+          show_full_output: false                    # keep false: logs may be visible to many people
+          prompt: "/secure-code-auditor ${{ env.MODE }} - unattended CI run. Scanner output is in ${{ env.OUT }}/. Leave changes uncommitted in the working tree; the workflow publishes them."
+          claude_args: |
+            --model ${{ vars.SECURITY_AUDIT_MODEL || 'claude-sonnet-5-5' }}
+            --max-turns ${{ env.MODE == 'full' && '150' || '60' }}
+            --max-budget-usd ${{ env.MODE == 'full' && '25' || '6' }}
+            --permission-mode dontAsk
+            --allowedTools "Read,Glob,Grep,Edit,Write,Bash(git log *),Bash(git diff *),Bash(git status *),Bash(git rev-parse *),Bash(git show *),Bash(git ls-files *),Bash(bash .claude/skills/secure-code-auditor/scripts/recon.sh *)${{ vars.SECURITY_TEST_RULE && format(',{0}', vars.SECURITY_TEST_RULE) || '' }}"
+            --disallowedTools "Bash(git push *),Bash(git commit *),Bash(curl *),Bash(wget *),WebFetch,WebSearch,Edit(.github/**),Edit(.claude/**),Edit(**/CODEOWNERS),Edit(**/.gitleaksignore),Edit(**/.gitleaks.toml),Edit(**/.semgrepignore),Edit(**/.trivyignore),Edit(**/osv-scanner.toml)"
+
+      - name: Check and package the audit output
+        env:
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+        run: |
+          set -euo pipefail
+          [ "$CLAUDE_OUTCOME" = success ] || echo "::warning::Claude step ended with '$CLAUDE_OUTCOME' (budget/turn cap?). Publishing only if findings.json was updated."
+          f=security-audit/findings.json
+          test -f "$f" || { echo "::error::The audit produced no findings.json"; exit 1; }
+          touch "$RUNNER_TEMP/prev-scanned-at"
+          python3 - "$f" "$RUNNER_TEMP/prev-scanned-at" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          if not isinstance(doc, dict) or doc.get("schema_version") != "1.0":
+              sys.exit("findings.json: schema_version must be \"1.0\"")
+          if not isinstance(doc.get("findings"), list):
+              sys.exit("findings.json: findings must be a list")
+          app = doc.get("app") or {}
+          if not app.get("name") or not app.get("scanned_at"):
+              sys.exit("findings.json: app.name and app.scanned_at are required")
+          if open(sys.argv[2]).read().strip() == app["scanned_at"]:
+              sys.exit("app.scanned_at did not change: the audit did not finish, nothing is published")
+          print(f'findings.json OK: {len(doc["findings"])} finding(s)')
+          PY
+
+          # Full rule check (status evidence, approvers, dates) with the validator shipped
+          # inside the skill (stdlib only; uses jsonschema if present). Run from the base
+          # commit's copy so the audit run can't weaken its own validator.
+          v="$RUNNER_TEMP/validator"; rm -rf "$v"; mkdir -p "$v"
+          git archive "$GITHUB_SHA" .claude/skills/secure-code-auditor/scripts/aggregate_findings.py \
+            .claude/skills/secure-code-auditor/schemas/findings.schema.json | tar -x -C "$v"
+          python3 "$v/.claude/skills/secure-code-auditor/scripts/aggregate_findings.py" --validate-only "$f" \
+            || { echo "::error::findings.json breaks the findings rules (see above). Not publishing."; exit 1; }
+
+          # Fail closed if the files we are about to publish contain a secret.
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/security-audit:/scan:ro" \
+            zricethezav/gitleaks:latest dir /scan --redact --no-banner --verbose --exit-code 1 \
+            || { echo "::error::Possible secret in security-audit/ (redacted above). Not publishing."; exit 1; }
+
+          # Hand-off for the publish job: regular files only (no symlinks), findings + newest report.
+          h="$RUNNER_TEMP/handoff"
+          mkdir -p "$h/security-audit"
+          cp "$f" "$h/security-audit/findings.json"
+          report="$(find security-audit -maxdepth 1 -type f -name 'SECURITY_AUDIT_*.md' | sort | tail -n 1)"
+          if [ -n "$report" ]; then cp "$report" "$h/security-audit/"; else echo "::warning::No SECURITY_AUDIT_*.md report found"; fi
+          if [ -f security-audit/FIX_PLAN.md ] && [ ! -L security-audit/FIX_PLAN.md ]; then cp security-audit/FIX_PLAN.md "$h/security-audit/"; else echo "::warning::No FIX_PLAN.md produced"; fi
+
+          # Code fixes = everything Claude changed outside security-audit/ (scanner output is git-excluded).
+          git add -A -- . ':(exclude)security-audit'
+          git diff --cached --binary "$GITHUB_SHA" > "$h/fixes.patch"
+          git diff --cached --stat "$GITHUB_SHA"
+
+      - name: Upload hand-off for the publish job
+        uses: actions/upload-artifact@v4             # pin to full SHA
+        with:
+          name: audit-handoff
+          path: ${{ runner.temp }}/handoff
+          retention-days: 3
+          if-no-files-found: error
+
+      # Raw scan evidence for compliance. Readable by anyone with read access to the
+      # repo. gitleaks output is redacted; semgrep/trivy JSON contains code snippets.
+      - name: Upload raw scanner output (evidence)
+        if: always()
+        uses: actions/upload-artifact@v4             # pin to full SHA
+        with:
+          name: scan-evidence
+          path: ${{ env.OUT }}/
+          retention-days: 30
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  publish:
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write        # commit to security-findings, push the fix branch
+      pull-requests: write   # open/update the fix PR and its label
+      actions: write         # start the PR gate on the fix branch (see below)
+    steps:
+      - name: Only publish runs of the default branch
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          default="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
+          echo "default=$default" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_NAME" = "$default" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Run on '$GITHUB_REF_NAME', not '$default': nothing is published."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4                    # pin to full SHA
+        if: steps.guard.outputs.publish == 'true'
+        # Same commit the audit ran on (github.sha), so the patch applies cleanly.
+        # Credentials are kept (http.extraheader) only in this job, which runs no
+        # third-party scanners and no AI.
+
+      - uses: actions/download-artifact@v4           # pin to full SHA
+        if: steps.guard.outputs.publish == 'true'
+        with:
+          name: audit-handoff
+          path: ${{ runner.temp }}/handoff
+
+      - name: Commit findings to the security-findings branch
+        if: steps.guard.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/handoff"
+          if find "$src" ! -type f ! -type d | grep -q .; then
+            echo "::error::Hand-off contains non-regular files"; exit 1
+          fi
+          python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$src/security-audit/findings.json"
+          git config user.name "security-audit-bot"
+          git config user.email "security-audit-bot@users.noreply.github.com"
+
+          parents=()
+          if git ls-remote --exit-code --heads origin security-findings > /dev/null; then
+            git fetch -q --depth=1 origin +refs/heads/security-findings:refs/remotes/origin/security-findings
+            parents=(-p refs/remotes/origin/security-findings)
+          else
+            rc=$?; [ "$rc" -eq 2 ] || exit "$rc"       # 2 = branch does not exist yet
+          fi
+
+          # Build the commit from the hand-off only (temporary index): the branch holds
+          # security-audit/findings.json, FIX_PLAN.md and the newest report, nothing else.
+          idx="$RUNNER_TEMP/findings.index"; rm -f "$idx"
+          tree="$(cd "$src" && GIT_INDEX_FILE="$idx" git --git-dir="$GITHUB_WORKSPACE/.git" --work-tree=. add -A -- security-audit \
+                  && GIT_INDEX_FILE="$idx" git --git-dir="$GITHUB_WORKSPACE/.git" write-tree)"
+          if [ ${#parents[@]} -gt 0 ] && [ "$(git rev-parse 'refs/remotes/origin/security-findings^{tree}')" = "$tree" ]; then
+            echo "Findings unchanged."; exit 0
+          fi
+          commit="$(git commit-tree "$tree" ${parents[@]+"${parents[@]}"} -m "Security findings $(date -u +%F) ($MODE) for ${GITHUB_SHA::7}")"
+          git push -q origin "$commit:refs/heads/security-findings"     # fast-forward; history is kept
+          echo "Published findings as $commit"
+
+      - name: Open or update the fix PR (code changes only)
+        if: steps.guard.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ steps.guard.outputs.default }}
+          GATE_WORKFLOW: ${{ vars.SECURITY_GATE_WORKFLOW || 'security-gate.yml' }}
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/handoff/fixes.patch"
+          if [ ! -s "$patch" ]; then echo "No code fixes in this run."; exit 0; fi
+
+          git switch -q -C "$FIX_BRANCH"
+          git apply --index --whitespace=nowarn "$patch"
+
+          # Claude must not change CI, its own config, ownership, or scanner suppressions.
+          blocked='^(\.github/|\.claude/|security-audit/)|(^|/)(CODEOWNERS|\.gitleaksignore|\.gitleaks\.toml|\.semgrepignore|\.trivyignore|osv-scanner\.toml)$'
+          if git diff --cached --name-only --no-renames -z | tr '\0' '\n' | grep -E "$blocked"; then
+            echo "::error::The fix patch touches protected paths (listed above). No PR opened; review the audit-handoff artifact by hand."
+            exit 1
+          fi
+
+          git commit -q -m "Security fixes from $MODE audit $(date -u +%F)"
+
+          lease=()
+          if git ls-remote --exit-code --heads origin "$FIX_BRANCH" > /dev/null; then
+            git fetch -q --depth=1 origin "+refs/heads/$FIX_BRANCH:refs/remotes/origin/$FIX_BRANCH"
+            remote="$(git rev-parse "refs/remotes/origin/$FIX_BRANCH")"
+            if [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$remote^{tree}")" ]; then
+              echo "Fix branch already has these changes."; exit 0
+            fi
+            lease=("--force-with-lease=refs/heads/$FIX_BRANCH:$remote")
+          else
+            rc=$?; [ "$rc" -eq 2 ] || exit "$rc"
+            lease=("--force-with-lease=refs/heads/$FIX_BRANCH:")
+          fi
+          # The branch is rebuilt from the default branch every run. Don't push to it by hand.
+          git push -q "${lease[@]}" origin "HEAD:refs/heads/$FIX_BRANCH"
+
+          body="$RUNNER_TEMP/pr-body.md"
+          report="$(find "$RUNNER_TEMP/handoff/security-audit" -maxdepth 1 -type f -name 'SECURITY_AUDIT_*.md' | sort | tail -n 1)"
+          {
+            echo "Automated fixes from the $MODE security audit of ${GITHUB_SHA::7}. Review every change; nothing merges automatically."
+            echo
+            echo 'Full findings: `security-audit/findings.json` on the `security-findings` branch. The worklist, including the steps only a person can do, is `security-audit/FIX_PLAN.md` on the same branch: tick an action there (edit the file on that branch) when you have done it, and the next run closes the finding.'
+            echo
+            plan="$RUNNER_TEMP/handoff/security-audit/FIX_PLAN.md"
+            if [ -f "$plan" ]; then head -c 20000 "$plan"; echo; echo '---'; echo; fi
+            if [ -n "$report" ]; then head -c 40000 "$report"; fi
+          } > "$body"
+          title="Security fixes ($MODE audit $(date -u +%F))"
+
+          pr="$(gh pr list --head "$FIX_BRANCH" --base "$DEFAULT_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --title "$title" --body-file "$body"
+          else
+            gh pr create --base "$DEFAULT_BRANCH" --head "$FIX_BRANCH" --title "$title" --body-file "$body"
+          fi
+          gh label create security --color B60205 --description "Security fixes" > /dev/null 2>&1 || true
+          gh pr edit "$FIX_BRANCH" --add-label security > /dev/null 2>&1 || echo "::warning::Could not add the 'security' label"
+
+          # Pushes made with GITHUB_TOKEN don't trigger workflows, so the PR gate would
+          # never run on this PR. workflow_dispatch is the documented exception.
+          # If the check still doesn't show on the PR, close and reopen the PR.
+          gh workflow run "$GATE_WORKFLOW" --ref "$FIX_BRANCH" \
+            || echo "::warning::Could not start $GATE_WORKFLOW on $FIX_BRANCH; close and reopen the PR to run the gate."

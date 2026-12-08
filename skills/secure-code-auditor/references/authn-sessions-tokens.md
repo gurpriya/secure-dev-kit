@@ -1,0 +1,259 @@
+# Authentication, sessions and tokens
+
+**Load when:** the code handles login, signup, password storage or reset, MFA/passkeys, session cookies, JWTs, API keys, OAuth 2.0 / OIDC (as client, resource server or authorization server), "remember me", or logout.
+
+## Grep first (run from the repo root; confirm each hit in the section named)
+```bash
+rg -n -i "md5\(|sha1\(|hashlib\.(md5|sha1|sha256)\(|createHash\(['\"](md5|sha1|sha256)|gensalt\( *(rounds *= *)?[4-9]\b|pbkdf2.*iterations?[ =:]+[0-9]{1,5}\b" .   # §1 weak hashing
+rg -n -i 'pass\w*\s*[!=]==?' .                                                    # §1 non-constant-time / plaintext compare
+rg -n -i "(secret|key|token|password)\w*\s*=\s*(process\.env|os\.environ\.get|os\.getenv)[^\n]*(\|\||,|\?\?)\s*['\"][^'\"]+['\"]" .   # §6 fallback secrets
+rg -n -i "(jwt|token)_?secret *[:=] *['\"][^'\"]{0,31}['\"]" .                  # §6 short/hard-coded HMAC secret
+rg -n 'jwt\.decode\(\s*\w+\s*\)|verify_signature.?: *False|algorithms *= *\[.*none|ignoreExpiration|parseUnverified|decodeUnverified|\bjku\b|\bx5u\b' .
+rg -n 'jwt\.verify\(\s*[^,()]+,\s*[^,()]+\)' .                                    # §6 no options: alg/aud/iss not pinned
+rg -n -i "(local|session)Storage\.setItem\(['\"][^'\"]*(token|jwt|access|refresh|session)" .   # §6 tokens in web storage
+rg -n 'response_type=token|grant_type=password|code_challenge_method=plain|redirect_uri.*(startsWith|startswith|includes|contains)' .   # §7
+rg -n -i 'httpOnly *[:=] *false|secure *[:=] *false|SESSION_COOKIE_(SECURE|HTTPONLY) *= *False|sessionFixation\(\)\.none|jsessionid' .   # §8
+rg -n '\.cookie\(|set_cookie\(|setcookie\(|new Cookie\(|Cookies\.Append\(' . | rg -v -i 'httponly'   # §8 single-line cookies without HttpOnly
+rg -n 'req\.headers\.host|request\.get_host\(\)|HTTP_HOST|X-Forwarded-Host' .      # §5 links built from Host
+rg -n 'Math\.random|random\.random|uuid1|\brand\(' .                                # §5/§8 predictable tokens
+rg -n -i 'create_session|login\(user|req\.login\(|session\[.?user_?id|signIn\(' .   # §3 every login path must enforce MFA
+rg -n -i -e 'use_trans_sid|use_only_cookies|use_strict_mode|session_regenerate_id|session_id\(' -e 'changeSessionId|sessionFixation|migrateSession|request\.session\.cycle_key|reset_session|session\.regenerate' .   # §8 session fixation: every login path must rotate the session id
+rg -n -i -e 'reset[_-]?(token|code)' -e 'otp|verification[_-]?code' .   # check entropy (CSPRNG >= 128 bits or rate-limited short codes), expiry, single use, not logged/in URL
+```
+
+Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/613/640; ASVS `v5.0.0-` V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
+
+---
+
+## 1. Password storage
+
+**Exploit.** After a DB leak (SQLi, backup, log), fast hashes (MD5, SHA-1/256, unsalted or single-iteration) crack at billions of guesses per second on GPUs. Reversible "encryption" of passwords is equivalent to plaintext once the key leaks.
+
+**Indicators.**
+```
+rg -n -i "md5\(|sha1\(|sha256\(|hashlib\.(md5|sha1|sha256)\(.*pass|createHash\(['\"](md5|sha1|sha256)|MessageDigest\.getInstance|gensalt\( *(rounds *= *)?[4-9]\b|bcrypt\.hash(Sync)?\([^,]+, *[4-9]\)|BCryptPasswordEncoder\( *[4-9]\)|pbkdf2.*iterations?[ =:]+[0-9]{1,5}\b|encrypt\(.*password|base64.*password" .
+rg -n -i 'pass\w*\s*[!=]==?|\.equals\(.*pass|strcmp\(.*pass' . # non-constant-time compare of secrets
+```
+**Parameters (OWASP Password Storage CS).**
+| Algorithm | Minimum | Notes |
+|---|---|---|
+| **argon2id** (preferred) | m=19456 KiB (19 MiB), t=2, p=1 | Equivalents: 47104/1/1, 12288/3/1, 9216/4/1, 7168/5/1 |
+| scrypt | N=2^17, r=8, p=1 | Equivalents: 2^16/8/2, 2^15/8/3, 2^14/8/5, 2^13/8/10 |
+| bcrypt (legacy) | cost >= 10 | 72-byte input cap: reject longer input, or pre-hash with HMAC-SHA-384 (pepper as key) and base64 the result. Never pre-hash with a raw binary digest (NUL bytes truncate) or a plain unkeyed hash (password shucking) |
+| PBKDF2 (FIPS-140) | HMAC-SHA256 600,000; HMAC-SHA512 220,000; HMAC-SHA1 1,400,000 (legacy) | Only when FIPS is required |
+
+Pepper (optional, defence in depth): keep it in a vault or HSM separate from the DB. Apply it as an HMAC pre-hash or over the stored hash. Rotating it forces password resets.
+```python
+# FIXED (argon2-cffi): library defaults exceed the OWASP minimum; rehash on login to upgrade
+ph = PasswordHasher()                     # or PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+h = ph.hash(pw)
+ph.verify(h, pw)                          # raises on mismatch
+if ph.check_needs_rehash(h): store(ph.hash(pw))
+```
+No packages allowed (Python standard library only): `hashlib.scrypt` with `n=2**17, r=8, p=1` and `maxmem=2**28` (the default memory limit makes it raise `ValueError`); tested storage format and verify function in lang-python.md, "Standard library only".
+
+Migration from a weak hash: wrap it (`argon2id(old_md5)`) for all rows now, mark the row as wrapped, then replace it with a clean hash of the password on the next login. Constant-time comparisons are `hmac.compare_digest`, `crypto.timingSafeEqual`, `MessageDigest.isEqual`, `hash_equals`.
+
+## 2. Password and authenticator policy (NIST SP 800-63B-4)
+
+Note: the final publication date was not confirmed in research (page timestamp Aug 2025). Verify before citing a date.
+- Minimum **15** characters when the password is the only factor, **8** when it is used only as part of MFA. Allow at least **64**. Verify the full string with no truncation (watch bcrypt's 72 bytes and DB column lengths).
+- **No** composition rules (must contain a digit or symbol) and **no** forced periodic rotation. Force a change only on evidence of compromise.
+- Check new passwords against breached and common lists (e.g. the k-anonymity Pwned Passwords range API) and tell the user why one was rejected.
+- Allow paste and password managers. No hints, no knowledge-based security questions.
+- At most **100** consecutive failed attempts before lockout or other throttling.
+- SMS/PSTN out-of-band is "restricted". **Email is not allowed** as an out-of-band authenticator. At AAL2 a phishing-resistant option must be offered; at AAL3 it is required.
+- Reauthentication: AAL1 ≤30 days overall; AAL2 ≤24 h overall and ≤1 h inactivity; AAL3 ≤12 h overall and ≤15 min inactivity.
+
+**Indicators of policy bugs:** `maxlength` < 64 on password fields; regexes that require character classes; `password_expires_days`; `onpaste="return false"`; a `security_question` column; truncating with `substr(pw,0,N)`.
+
+## 3. MFA and passkeys
+
+**Exploits.** MFA is enforced in the UI but the API issues a full session after step 1 (the attacker skips `/mfa/verify`). OTPs are brute-forced with no attempt limit, or with GraphQL alias batching. OTPs are reused within their window. Backup codes are stored in plaintext. "Remember this device" cookies never expire or are not bound to the user. Real-time phishing proxies (AiTM) relay TOTP/SMS codes. MFA is reset over email or support with weak checks.
+
+**Indicators.** Session created with `authenticated=True` before the second factor. No per-user counter on the OTP verify endpoint. `pyotp.TOTP(...).verify(code)` without `valid_window` limits or replay tracking. TOTP secrets stored unencrypted. MFA disable/change endpoints without reauthentication.
+
+**MFA bypass via side doors (attacker steps).** 1) Log in with a stolen password; MFA prompt appears. 2) Instead of the TOTP, pick "try another way": SMS to a number the attacker SIM-swapped, an emailed code (the attacker already owns the mailbox), a "lost my device" flow that disables MFA after email confirmation, or support chat. 3) Or skip the UI: the mobile/legacy API, `/api/v1/login`, basic-auth/app-password endpoints, the SSO/social-login callback, the "magic link" flow or the password-reset flow all issue a full session without checking that the account has MFA enrolled. Indicators: more than one code path that calls `create_session`/`login(user)`; reset or magic-link handlers that log the user in; MFA enforced in a frontend route guard only.
+
+**Fix.** Issue a *partial* session state (`mfa_pending`) that only the MFA endpoints accept, then rotate the session ID when MFA completes. Limit attempts per user and per challenge. Reject reused codes. Hash backup codes and make them single-use. Require reauthentication plus a notification for MFA changes. Route **every** login path (password, SSO, magic link, reset, remember-me, API) through one function that enforces the account's MFA requirement; recovery factors are at least as strong as the primary (an emailed code must not disable TOTP or a passkey), and MFA removal via support follows a documented identity-proofing process with a cooling-off delay and notifications to all factors. Prefer phishing-resistant **WebAuthn/passkeys**: verify the challenge (random, single-use, server-stored), the origin and RP ID, the signature against the registered credential, and the user-verification flag when required. Track the sign counter and flag clones where authenticators support it (synced passkeys often report 0). Use a maintained library (`@simplewebauthn/server`, `py_webauthn`, `webauthn4j`, `go-webauthn`) rather than hand parsing. Passkey deployment specifics were not researched in depth, so verify library APIs.
+
+## 4. Account enumeration and brute force
+
+**Exploit.** Different messages ("no such user" vs "wrong password"), status codes, response times (hash computed only when the user exists), or signup/reset responses ("email already registered") reveal valid accounts. Then credential stuffing at scale, or password spraying across many accounts below per-account lockouts.
+
+**Indicators.** Branches that return early when the user is not found. Distinct error strings. No rate limit on `/login`, `/reset`, `/signup`, `/mfa`. Lockout keyed only on IP. Lockout that lets anyone DoS a victim's account.
+
+**Fix.**
+```python
+user = User.find_by_email(email)
+try:   # verify against a dummy hash on the miss path so timing is equal
+    ph.verify(user.pw_hash if user else DUMMY_HASH, pw)
+    ok = user is not None
+except VerifyMismatchError:
+    ok = False
+if not ok:
+    return generic_error("Invalid email or password")   # same text, same status for both cases
+```
+Use a single generic message. For reset and signup: "If an account exists, we've sent an email." Throttle on account + IP/device with exponential backoff, cap at ≤100 failures (NIST), and add bot/anomaly detection and breached-password checks. Log failures and alert on spraying patterns. MFA and passkeys are the real defence against stuffing.
+
+## 5. Password reset and account recovery
+
+**Exploits.**
+- **Host-header poisoning:** the reset link is built from `Host` / `X-Forwarded-Host`, so the victim's link points to `attacker.com/reset?token=...`.
+- Predictable tokens (timestamp, user ID, `Math.random`, MD5(email+time)). Tokens that never expire, are reusable, are stored in plaintext (DB leak means account takeover), or are not bound to the user (a token for A resets B when the user ID is in the form).
+- Token leaked via Referer to third-party scripts on the reset page.
+- Email change without reauthentication, then a reset sent to the new address. Or the email change takes effect before the new address is verified, so the attacker sets the victim's address to one they control (or claims an address they don't own).
+- Security questions, SMS-only recovery, or support agents who reset accounts on knowledge of public facts.
+
+**Indicators.**
+```
+rg -n "req\.headers\.host|request\.get_host\(\)|HTTP_HOST|X-Forwarded-Host|url_for\(.*_external=True|request\.host_url" . # in mail/reset code
+rg -n -i "reset.*(token|code).*(random\(|uuid1|time\(|Date\.now|md5)" .
+```
+**Fix.** Build links from configured `APP_BASE_URL`. Generate 128+ bits from a CSPRNG (`secrets.token_urlsafe(32)`, `crypto.randomBytes(32)`). Store only the token's hash. Make it single-use and short-lived (about 15–60 min), and bound to the user server-side. Set `Referrer-Policy: no-referrer` on the reset page. After reset: invalidate all sessions and refresh tokens, notify the user, and do not auto-login (or require MFA). Email change: reauthenticate, verify the *new* address before switching, notify the *old* address with a revert link, and treat it as a security event (sessions rotated). Django: set `ALLOWED_HOSTS` and do not trust `X-Forwarded-Host` unless `USE_X_FORWARDED_HOST` is configured behind a trusted proxy.
+
+## 5a. Magic links and email OTP login
+
+**Exploit.** 1) The link token is long-lived and reusable, so a forwarded email, a mailbox compromise or an old link in history logs the attacker in. 2) The link is built from `Host` (see §5) or the `redirect` parameter in it is an open redirect that leaks the token. 3) Email security scanners and link previewers pre-fetch the URL; if a GET consumes the token and creates a session, the session lands in the scanner, or a token race lets an attacker who triggered the email use it first. 4) A 6-digit email code with no attempt limit is brute-forced (10^6 tries). 5) The magic-link flow bypasses MFA (above).
+
+**Fix.** 128+ bit CSPRNG token, stored hashed, single-use, ≤15 min, bound to the requesting browser where possible (a cookie or a code shown on the requesting device that must match); the GET shows a "Continue" page and a POST consumes the token; attempt limits on codes; `Referrer-Policy: no-referrer`; enforce MFA after the link for accounts that have it.
+
+## 5b. Account linking and pre-account takeover
+
+**Exploit (classic pre-ATO).** 1) The attacker signs up with password at `victim@corp.com` (email not verified, or verification not required to use the account). 2) Later the victim clicks "Sign in with Google"; the app finds an existing account by email and links the IdP identity to it. 3) The attacker still knows the password and now shares the victim's account. Variants: the reverse order (attacker links an IdP that does not verify email, or a tenant-configurable IdP like a custom Entra/Okta tenant, to sign in as `victim@corp.com`); unverified email change used to claim an address; "login with X" where the `email` claim is mutable or unverified.
+
+**Fix.** Key identities on `(iss, sub)`, never on email alone. Auto-link only when the IdP is trusted to assert email *and* `email_verified=true`, and the existing local account has a verified email; otherwise require the user to log in to the existing account first (proving ownership) and then link. On linking an external identity to an account with an unverified email, invalidate existing passwords and sessions. Block use of unverified accounts for anything beyond verification.
+
+---
+
+## 6. JWT (RFC 8725)
+
+**Exploits.**
+- `alg: none` accepted (§3.2).
+- **RS256→HS256 confusion:** the library verifies HMAC using the RSA *public* key as the secret, so the attacker signs with the public key (§3.1). The same issue applies to ECDSA/EdDSA keys used in `HS*`.
+- `jwt.decode` without verification. Signature checked but `exp`/`nbf`/`aud`/`iss` not checked. Tokens from another service (same issuer, different audience) accepted.
+- `kid` injection: `kid` concatenated into SQL (`' UNION SELECT 'key`), or into file paths (`../../dev/null` gives an empty HMAC key) (§3.10).
+- `jku`/`x5u`/embedded `jwk` headers trusted, so the attacker hosts their own key (and SSRF follows).
+- Weak or default HMAC secrets (`secret`, `changeme`) cracked offline with hashcat. Human-memorable passwords MUST NOT be HMAC keys (§3.5).
+- Cross-JWT confusion: an ID token or email-verification JWT accepted as an access token. Fix with `typ` (§3.11–3.12).
+- No revocation: stolen long-lived JWTs stay valid. Sensitive data in the (merely base64) payload.
+
+**Indicators.**
+```
+rg -n "jwt\.decode\([^)]*(verify *= *False|verify_signature['\"]?: *False)|options=\{['\"]verify|algorithms *= *(None|\[.*none)|ignoreExpiration|ignoreNotBefore|parseUnverified|decodeUnverified|getUnverified|\.decode\(token\)|alg.*header|kid.*(query|execute|open|readFile|path)|jku|x5u|setSigningKeyResolver" .
+rg -n -i "(jwt|token)_?secret *[:=] *['\"][^'\"]{0,31}['\"]" . # short or hardcoded HMAC secrets
+rg -n 'jwt\.verify\(\s*[^,()]+,\s*[^,()]+\)' .                                          # no options object: alg/aud/iss not pinned
+rg -n -i "(secret|key|token|password)\w*\s*=\s*(process\.env|os\.environ\.get|os\.getenv)[^\n]*(\|\||,|\?\?)\s*['\"][^'\"]+['\"]" .   # env var with hard-coded fallback
+```
+**Fix.** Pass an explicit algorithm allowlist (one algorithm per key), require and validate `exp`, `iss`, `aud` (and `nbf`/`iat`), check `typ`, and resolve keys from a pinned JWKS URL or from configuration, keyed by a `kid` that is looked up, never used as a path or query.
+```js
+// VULNERABLE
+const claims = jwt.decode(token);                         // no verification
+jwt.verify(token, publicKeyOrSecret);                     // alg comes from the header (old libs)
+// FIXED (jose)
+const JWKS = createRemoteJWKSet(new URL('https://idp.example.com/.well-known/jwks.json'));
+const { payload } = await jwtVerify(token, JWKS, {
+  algorithms: ['ES256'], issuer: ISS, audience: AUD, typ: 'at+jwt', maxTokenAge: '15m',
+});
+```
+```python
+jwt.decode(t, key, algorithms=["RS256"], audience=AUD, issuer=ISS,
+           options={"require": ["exp", "iat", "aud", "iss"]})
+```
+**Fallback secrets.** `const secret = process.env.JWT_SECRET || 'changeme'` (or `os.environ.get("KEY", "dev-key")`) means a deployment that misses the variable silently signs tokens with a public string: the attacker forges any token offline. Exception to "test values are fine": a placeholder used as a runtime fallback in production code (`env || 'changeme'`) is a fail-open finding (CWE-1188/CWE-798), not a fixture. Fix: read the variable without a default and fail at startup if it is missing or too short.
+
+Ignore `jku`/`x5u`/`jwk` headers unless matched against an allowlist. HMAC keys: ≥256-bit random, from a secret store. Access tokens short-lived (5–15 min) with refresh rotation. Keep a revocation path (deny-list `jti`, or a session version claim checked server-side) for logout, password change and compromise. Do not put PII or secrets in claims. Use JWE if confidentiality is needed, and don't compress before encrypting (§3.6).
+
+**Storage.** Do not keep JWTs, refresh tokens or session IDs in `localStorage`/`sessionStorage`, because any XSS steals them. Prefer HttpOnly cookies or a **Backend-for-Frontend** (BFF) that holds tokens server-side and gives the SPA a session cookie. Indicators: `rg -n -i "(local|session)Storage\.setItem\(['\"][^'\"]*(token|jwt|access|refresh|session)" .` (catches `authToken`, `accessToken`), and `Authorization: Bearer ${localStorage...}`.
+
+## 7. OAuth 2.0 (RFC 9700) and OpenID Connect
+
+**Exploits.**
+- **Redirect URI manipulation:** prefix, wildcard or substring matching lets `https://app.example.com.evil.com/cb` or `https://app.example.com/cb/../open-redirect?u=evil` receive the code or token. Open redirectors on the client chain into token theft.
+- **Missing `state`:** login CSRF (the victim gets logged into the attacker's account) or account-linking CSRF.
+- **Missing or plain PKCE:** an intercepted code (via a malicious app, logs or Referer) is redeemed. **PKCE downgrade:** the AS accepts a `code_verifier` when no challenge was sent.
+- **Implicit grant / tokens in URL fragments:** tokens leak via history, Referer and logs.
+- **ROPC (password grant):** the client handles user passwords, which bypasses MFA and phishing resistance.
+- **Mix-up attack:** a client using several AS is tricked into sending a code to the wrong AS.
+- **ID token misuse:** `nonce`, `aud`, `iss` or signature not validated. Accepting an ID token as API auth. Trusting an unverified `email` claim to link accounts (account takeover via an IdP that doesn't verify email).
+- Long-lived bearer refresh tokens in public clients with no rotation, so a stolen token gives indefinite access.
+
+**Indicators.**
+```
+rg -n "response_type=token|response_type: *['\"]token|grant_type=password|implicit|redirect_uri.*(startsWith|startswith|includes|contains|match\(|\*)|code_challenge_method=plain|state *= *['\"]|nonce *= *None|verify_(at_hash|nonce)|email_verified" .
+```
+Look for callbacks that never compare `state` with the value stored in the session, and for `access_token` placed in query strings.
+
+**Requirements (RFC 9700).**
+- Authorization code + **PKCE S256** for all clients (MUST for public clients). The AS MUST reject a `code_verifier` if no challenge was sent.
+- AS: **exact string matching** of `redirect_uri` (the only exception is the localhost port for native apps). No `http` except loopback. No open redirectors on client or AS.
+- Do **not** use implicit (SHOULD NOT) or ROPC (MUST NOT).
+- `state`: one-time and bound to the user agent (PKCE may replace it for CSRF only once AS PKCE support is confirmed). OIDC: validate `nonce`, plus ID token signature, `iss`, `aud` (and `azp` where present), and `exp`.
+- Multiple AS: validate the `iss` response parameter (RFC 9207) against the issuer stored per request.
+- Refresh tokens for public clients: **sender-constrained (DPoP RFC 9449 / mTLS RFC 8705) or rotated** with reuse detection, which revokes the family on replay. Access tokens audience-restricted; resource servers reject tokens not meant for them. Never put access tokens in URLs.
+- Client authentication: prefer `private_key_jwt` or mTLS over shared secrets. Keep client secrets out of SPAs and mobile apps.
+- Only link accounts on `email_verified=true` from a trusted IdP, keyed on `(iss, sub)`, not on email.
+```python
+# FIXED callback sketch
+if not hmac.compare_digest(request.args["state"], session.pop("oauth_state", "")): abort(400)
+if request.args.get("iss") and request.args["iss"] != session.pop("oauth_iss"): abort(400)
+tokens = client.exchange(code=request.args["code"], code_verifier=session.pop("pkce_verifier"))
+claims = verify_id_token(tokens["id_token"], issuer=ISS, audience=CLIENT_ID, nonce=session.pop("nonce"))
+user = link_by(iss=claims["iss"], sub=claims["sub"])
+session.regenerate()
+```
+
+## 8. Sessions and cookies
+
+**Exploits.** Session fixation: the attacker plants a session ID (from a URL or a sibling subdomain cookie) and the victim logs in on it, because the ID is not rotated. Theft via XSS (no HttpOnly), network (no Secure, no HSTS), or URL leakage (`;jsessionid=`). Logout that only deletes the cookie, so a stolen ID still works. Sessions that never expire. Predictable IDs.
+
+**Indicators.**
+```
+rg -n "session_regenerate_id|regenerate\(|cycle_key|changeSessionId|reset_session|sessionFixation\(\)\.none" . # absence after login = finding
+rg -n -i "httpOnly *[:=] *false|secure *[:=] *false|SameSite *= *None|samesite.*none|SESSION_COOKIE_(SECURE|HTTPONLY) *= *False|jsessionid|use_trans_sid|tracking-mode.*URL" .
+rg -n "\.cookie\(|set_cookie\(|setcookie\(|new Cookie\(|Cookies\.Append\(" . | rg -v -i "httponly"   # single-line calls without HttpOnly (multi-line options need a manual look)
+rg -n "Math\.random|random\.random|uuid1|rand\(" . # in session or token generation
+```
+**Requirements (OWASP Session CS).**
+- IDs: ≥64 bits of entropy from a CSPRNG (≥128 bits if self-generated). Opaque, with data kept server-side. Reject IDs the server didn't issue. Never accept IDs in URLs.
+- **Rotate** the ID on login, privilege or role change, MFA completion and password change, and invalidate the old one.
+- Logout: server-side invalidation (including rotated IDs in a grace period), `Clear-Site-Data: "cache","cookies","storage"`, and `Cache-Control: no-store` on authenticated pages.
+- Timeouts enforced server-side: idle 2–5 min (high value) to 15–30 min (low risk); absolute 4–8 h for a workday app. Align with the NIST AAL reauthentication limits above.
+- Password change or reset: invalidate all other sessions and refresh tokens. Offer a "log out other devices" option.
+- Reference cookie:
+```
+Set-Cookie: __Host-SessionID=<opaque>; Secure; HttpOnly; SameSite=Strict; Path=/
+```
+`__Host-` requires Secure, `Path=/` and **no Domain**, which blocks subdomain cookie injection and fixation. Use `SameSite=Lax` if top-level cross-site navigation needs the session (e.g. links from email). Never `SameSite=None` without Secure, and don't rely on browser defaults. For a refresh-token cookie with a narrow path, use `__Secure-` with `Path=/auth/refresh` (`__Host-` forbids a non-root path).
+```js
+// Express - FIXED
+app.use(session({ name: '__Host-sid', secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false,
+  cookie: { secure: true, httpOnly: true, sameSite: 'strict', path: '/', maxAge: 30*60*1000 }, rolling: true }));
+app.post('/login', async (req, res, next) => { /* verify -> user */
+  req.session.regenerate(err => { if (err) return next(err); req.session.uid = user.id; req.session.createdAt = Date.now(); res.sendStatus(204); });
+});
+// rolling maxAge gives an idle timeout only: enforce an absolute timeout by checking createdAt on each request
+```
+Django: `SESSION_COOKIE_SECURE=True`, `SESSION_COOKIE_HTTPONLY=True`, `SESSION_COOKIE_SAMESITE='Lax'`, and `login()` already cycles the key (verify that custom auth calls `login()`). Spring Security: session fixation protection is on by default (`changeSessionId`); `sessionFixation().none()` is a finding.
+
+## 9. API keys and service credentials
+
+Hardcoded keys (`api_key = "sk_live_..."`) belong to the secrets workflow in secrets-management.md: rotate first, never echo the value. Store API keys hashed (SHA-256 is fine for high-entropy keys) with a visible prefix for lookup. Scope them to least privilege, make them expiring and revocable, and compare in constant time. Never accept keys in query strings (they get logged).
+
+---
+
+## Checklist
+
+- [ ] Passwords hashed with argon2id (≥19 MiB, t=2, p=1) / scrypt / bcrypt ≥10 / PBKDF2 ≥600k; rehash-on-login migration; constant-time compares
+- [ ] NIST 800-63B-4 policy: min 15 (8 within MFA), max ≥64, no composition or rotation rules, breached-password check, paste allowed, ≤100 failed attempts
+- [ ] MFA cannot be skipped by calling post-MFA APIs or by any alternate login path (SSO, magic link, reset, legacy/mobile API, remember-me); fallback/recovery factors no weaker than the primary; OTP attempt-limited and single-use; MFA changes need reauthentication; passkeys verified with a maintained library
+- [ ] Login, reset and signup responses and timing identical for existing and non-existing accounts; rate limits on account + IP
+- [ ] Reset links built from config (not Host); CSPRNG tokens stored hashed, single-use, ≤60 min; sessions revoked after reset; email change reauthenticated, new address verified first, old address notified
+- [ ] Magic links/email codes: single-use, short-lived, hashed, consumed by POST not GET, attempt-limited, MFA still enforced
+- [ ] Account linking keyed on `(iss, sub)`; auto-link only on trusted `email_verified`; pre-account-takeover (unverified local account + later SSO) not possible
+- [ ] JWT: algorithm allowlist, no `none`, keys not chosen by token headers, `exp`/`iss`/`aud`/`typ` validated, `kid` looked up not interpolated, strong secrets, revocation path, short lifetime
+- [ ] No tokens or session IDs in localStorage/sessionStorage or URLs; BFF or HttpOnly cookies
+- [ ] OAuth: code + PKCE S256, exact redirect_uri, no implicit/ROPC, `state` and `nonce` validated, `iss` checked (mix-up), refresh tokens rotated or sender-constrained, audience-restricted access tokens, account linking on `(iss, sub)`
+- [ ] Session ID rotated on login, privilege change, MFA and password change; all other sessions and refresh tokens revoked on password change/reset; server-side logout; idle + absolute timeouts
+- [ ] Cookies: `__Host-` prefix, Secure, HttpOnly, SameSite=Strict/Lax, Path=/, no Domain
+- [ ] Auth failures, lockouts, MFA changes and password resets logged (without secrets) and alerted on

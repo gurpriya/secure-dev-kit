@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Application security portfolio</title>
+<link rel="stylesheet" href="styles.css?v=1.2.0">
+</head>
+<body>
+<div class="viz-root">
+  <header class="topbar">
+    <div>
+      <h1>Application security portfolio</h1>
+      <p class="sub" id="generated">No data loaded</p>
+    </div>
+    <div class="actions">
+      <button id="file-button" class="btn" type="button">Load findings files…</button>
+      <input id="file-input" type="file" accept=".json,application/json" multiple hidden aria-hidden="true" tabindex="-1">
+      <select id="theme" aria-label="Theme">
+        <option value="auto">Theme: system</option>
+        <option value="light">Theme: light</option>
+        <option value="dark">Theme: dark</option>
+      </select>
+    </div>
+  </header>
+
+  <section id="empty" class="empty" hidden>
+    <h2>Load your findings</h2>
+    <p>Drop <code>portfolio.json</code> (from <code>scripts/aggregate_findings.py</code>) or one or more <code>security-audit/findings.json</code> files here, or use “Load findings files…”.</p>
+    <p class="sub">Files are read in your browser only. Nothing is uploaded.</p>
+  </section>
+
+  <main id="main" hidden>
+    <div class="filters" role="group" aria-label="Filters">
+      <label>Team <select id="f-team"></select></label>
+      <label>Application <select id="f-app"></select></label>
+      <label>Severity <select id="f-sev"></select></label>
+      <label>Status <select id="f-status"></select></label>
+      <label class="grow">Search <input id="f-q" type="search" placeholder="Title, CWE, file, ID…"></label>
+      <button id="f-reset" class="btn ghost" type="button">Reset</button>
+    </div>
+
+    <section class="tiles" id="tiles" aria-label="Summary"></section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Findings by application and status</h2>
+          <p class="sub">Every finding the audits recorded, fixed or not.</p>
+        </div>
+        <button class="btn ghost small" type="button" data-toggle-table="status-chart" aria-pressed="false">View as table</button>
+      </div>
+      <div class="legend" id="status-legend"></div>
+      <div class="chart" id="status-chart"></div>
+      <div class="table-view" id="status-chart-table" hidden></div>
+    </section>
+
+    <div class="grid2">
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Unresolved findings over time</h2>
+            <p class="sub">Open, deferred, can't fix yet, mitigated or risk-accepted.</p>
+          </div>
+          <button class="btn ghost small" type="button" data-toggle-table="trend-chart" aria-pressed="false">View as table</button>
+        </div>
+        <div class="legend" id="trend-legend"></div>
+        <div class="chart" id="trend-chart"></div>
+        <div class="table-view" id="trend-chart-table" hidden></div>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Unresolved by severity</h2>
+            <p class="sub">Darker cell = more findings.</p>
+          </div>
+        </div>
+        <div id="heatmap"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Needs attention</h2>
+          <p class="sub">Overdue decisions, regressions, open critical/high, and actions only a person can take.</p>
+        </div>
+      </div>
+      <ul class="attention" id="attention"></ul>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Applications</h2>
+          <p class="sub">Latest audit per application.</p>
+        </div>
+      </div>
+      <div class="table-wrap"><table id="apps-table"></table></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>All findings</h2>
+          <p class="sub" id="findings-count" aria-live="polite"></p>
+        </div>
+        <button id="csv-download" class="btn ghost small" type="button" disabled>Download CSV</button>
+      </div>
+      <div class="table-wrap"><table id="findings-table" class="findings"></table></div>
+    </section>
+  </main>
+  <div id="tooltip" class="tooltip" aria-hidden="true" hidden></div>
+  <div id="drop-overlay" class="drop-overlay" hidden><div>Drop findings JSON files</div></div>
+</div>
+<script src="app.js?v=1.2.0"></script>
+</body>
+</html>

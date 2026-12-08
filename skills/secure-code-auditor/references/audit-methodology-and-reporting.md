@@ -1,0 +1,331 @@
+# Audit methodology, severity, finding format, report, safe-fix protocol
+
+The sequence follows the OWASP threat-modeling process and the OWASP Code Review Guide v2 source/sink approach: **scope → recon → attack surface → threat model → scan + grep → taint trace → missing-control review → verify → rate → report → fix → re-verify**. Go depth-first into high-risk components. Do not spread effort evenly.
+
+## Scope and rules of engagement (SKILL phase 1)
+Record before starting:
+- Repo, branch, **commit SHA** (`git rev-parse HEAD`), date/time in UTC (read the clock with `date -u +%FT%TZ`; never estimate a timestamp), auditor ("Claude, secure-code-auditor skill").
+- In scope: directories, services, IaC, CI workflows. Out of scope: vendored code, generated code, test fixtures (still scan fixtures for secrets and real PAN/PHI). See "Large repos, exclusions and coverage" below.
+- Target assurance: ASVS level (default L2; L3 for PAN, PHI or safety-critical systems) and compliance frameworks the user names.
+- Data classes handled: credentials, PAN/SAD, PHI, PII, special-category data, secrets, money movement.
+- Constraints: **static review only unless the user authorizes dynamic testing against a named target they own**. No network calls to production. Do not run the project's install scripts, build hooks or fork code (see tooling.md).
+- Deliverables: report only, or report plus fix PRs.
+
+## Large repos, exclusions and coverage
+You will rarely read every line. Spend depth where an attacker gets the most, and say what you skipped.
+- **Prioritize by attack surface**: internet-facing, unauthenticated entry points first; then auth, payments, admin, tenant data, file and URL handling, deserialization, LLM tools; then internal services; then batch jobs and tooling. In a monorepo, rank services/packages this way (deployed? internet-facing? handles crown-jewel data?) and audit the top ones fully before touching the rest.
+- **Shared code once**: auth middleware, base controllers, query helpers and HTTP clients used by many services are reviewed first and in full; a bug there is one root cause with many locations.
+- **Sample the long tail**: for many near-identical handlers, review a representative sample per pattern (e.g. 5 of 60 CRUD controllers), then grep for deviations from the safe pattern. State the sample in the report.
+- **Exclude by default** (still grep for secrets): vendored dependencies (`vendor/`, `third_party/`, `node_modules/`), generated code (protobuf/OpenAPI/GraphQL client stubs, `*.min.js`, `dist/`, `build/`), lockfiles beyond SCA. Audit generated code's **generator config and templates** instead. A vendored copy that was locally patched is in scope.
+- **Test fixtures and examples**: fake secrets (`AKIAIOSFODNN7EXAMPLE`, `sk_test_`, `changeme`) are not findings; record them as `false_positive` only if a scanner reports them. Treat a fixture as a real finding when the credential looks live, the file ships in the production image/package, or it contains real-looking PAN, PHI or personal data. **Exception:** a placeholder used as a runtime fallback in production code (`process.env.JWT_SECRET || 'changeme'`, `os.getenv('KEY', 'dev-secret')`) is a fail-open finding (CWE-1188/CWE-798), not a fixture: if the variable is unset in production, the app runs with a public secret. **Deployment files are not fixtures either:** a literal secret in a Dockerfile (`ENV`/`ARG`), compose file, Helm values or CI file is a finding however fake it looks, because it is the value the deployment actually runs with. Use confidence `likely` when it looks like a placeholder.
+- **Record coverage**: list reviewed in depth / sampled / excluded / not reached (budget) in the report's Scope section and `app.scope`. "No findings" is only meaningful next to what was covered.
+
+## Recon (SKILL phase 1)
+| Question | Where to look |
+|---|---|
+| Languages, frameworks, versions | `package.json`, `pyproject.toml`/`requirements*.txt`, `go.mod`, `pom.xml`/`build.gradle`, `*.csproj`, `Gemfile`, `composer.json`, `Cargo.toml` |
+| Entry points | Route files, controllers, `urls.py`, `@app.route`, `router.*`, `[Http*]`, GraphQL schema/resolvers, gRPC protos, queue consumers, cron jobs, CLI `main`, webhooks, serverless handlers, LLM tool definitions, file parsers |
+| AuthN/AuthZ mechanism | Middleware chain, decorators, policy classes, JWT/OAuth config, session config |
+| Data stores | ORM models, migrations, raw SQL, Redis, object storage, vector DBs, search indexes |
+| Outbound calls | HTTP clients, SDKs, LLM APIs, email/SMS, payment providers |
+| Deploy and config | Dockerfile, compose, Helm/K8s, Terraform/CFN/Bicep, `.github/workflows`, `.gitlab-ci.yml`, env templates |
+| Existing security controls | CSP/headers middleware, rate limiters, validators, CSRF, logging setup, secret manager clients |
+| Tests | Test runner and command; whether security tests exist |
+
+Useful commands: `git ls-files | sed 's/.*\.//' | sort | uniq -c | sort -rn | head`; `rg -n "route|@app\.|router\.|@(Get|Post|Put|Delete)Mapping|\[Http(Get|Post)" --type-add ...`.
+
+## Attack surface map (SKILL phase 2)
+Build a table. Every row is a candidate for depth-first review.
+
+| # | Entry point | Method/trigger | AuthN | AuthZ check | Inputs (source) | Sensitive sinks reached | Data class | Exposure |
+|---|---|---|---|---|---|---|---|---|
+| E1 | `/api/orders/{id}` | GET | session | ? | path `id` | ORM `findById` | PII | internet |
+
+**Trust boundaries** to mark: internet → app; app → DB; app → third-party API; service → service; user → admin; tenant A → tenant B; CI fork PR → privileged job; LLM output → tool or interpreter; uploaded file → parser.
+
+## STRIDE threat model (SKILL phase 2)
+Apply per boundary crossing or DFD element. Keep it short: one row per credible threat.
+
+| Threat | Property violated | Code-level questions | Typical CWE |
+|---|---|---|---|
+| **S**poofing | Authentication | Unauthenticated routes? Token signature, `alg`, `aud`, `iss` checked? Webhook signatures verified? Session fixation? | 287, 306, 347, 384 |
+| **T**ampering | Integrity | Mass assignment? Client-sent price/role trusted? Deserialization? Unsigned artifacts? SQL/command injection? | 915, 602, 502, 89, 78 |
+| **R**epudiation | Non-repudiation | Are security events logged with who/what/when/outcome? Can logs be forged (CRLF)? | 778, 117 |
+| **I**nformation disclosure | Confidentiality | IDOR? Over-broad serializers? Secrets or PII in logs, errors or prompts? Weak crypto? SSRF to metadata? | 639, 200, 532, 209, 327, 918 |
+| **D**enial of service | Availability | Unbounded pagination, uploads, regex (ReDoS), GraphQL depth, LLM tokens, agent loops? Missing timeouts? | 770, 400, 1333 |
+| **E**levation of privilege | Authorization | Function-level checks? Role from client? Fail-open catch? Path traversal to code exec? Excessive agent tools? | 862, 863, 269, 636, 22 |
+
+Threat status for each: not mitigated / partially mitigated / mitigated (cite the control file:line). Unmitigated threats on internet-facing boundaries get reviewed first.
+
+## Tools and escape-hatch grep (SKILL phases 3 and 5)
+Run available scanners (tooling.md) and grep for framework opt-outs (`dangerouslySetInnerHTML`, `|safe`, `mark_safe`, `permit!`, `$guarded = []`, `csrf.disable()`, `@csrf_exempt`, `shell=True`, `verify=False`, `pickle.loads`, `yaml.load(`, `eval(`, `BinaryFormatter`, `bypassSecurityTrust`, `v-html`, `InsecureSkipVerify`). Every hit is a **candidate**, not a finding.
+
+## Source → sink taint tracing (SKILL phase 6)
+1. **Enumerate sources**: request params, path, query, body, headers, cookies; uploaded files and filenames; queue messages; webhook payloads; DB values that originated from users (stored XSS/second-order SQLi); env and config only if attacker-influenced; third-party API responses (API10); **LLM completions and tool-call arguments**; CI event fields (`github.event.pull_request.title`, branch names).
+2. **Enumerate sinks**: SQL/NoSQL/ORM raw, shell/exec/spawn, eval/`Function`/template compile, deserializers, XML parsers, file path open/write/`send_file`, redirects, outbound HTTP (SSRF), HTML/DOM output, response headers, log writers, crypto APIs (key/IV from input), `setattr`/reflection, LLM prompt assembly (indirect injection), privileged tool execution.
+3. **Trace** each candidate backward from sink to source, or forward from source. At each hop note: function, file:line, transformation.
+4. **Check sanitizers on the path**: are they right for this sink's context? HTML-escaping does not protect a SQL sink or a `href`. A regex with `^…$` in Ruby is per-line. `startswith` path checks before canonicalization are bypassable. Validation before decoding is bypassable.
+5. **Record the path** as `source (file:line) → hop → … → sink (file:line)`.
+
+## Missing-control review (SKILL phase 7)
+Absence of a control does not show up as a sink. Check explicitly:
+- AuthZ on **every** handler and every HTTP method; ownership/tenant predicate on every object fetch.
+- CSRF on state-changing cookie-authenticated routes; CORS policy.
+- Rate limits on login, OTP, reset, signup, expensive endpoints; pagination caps.
+- Security headers/CSP; cookie flags.
+- Audit logging on auth, admin, sensitive-data access.
+- Encryption of sensitive columns; TLS verification on clients.
+- Error handling that fails closed; transactions around multi-step state changes.
+
+## Verify (avoid false positives) (SKILL phase 8)
+A finding is reportable only if you can state all three:
+1. **Reachability**: the code runs in production configuration (not dead code, not test-only, not behind a disabled feature flag, route actually mounted).
+2. **Attacker control**: the attacker you name (unauthenticated user, any authenticated user, tenant user, malicious PR author, poisoned document) can influence the source, with the shape needed to exploit.
+3. **No effective control on the path**: no parameterization, type coercion (`int(id)`), allow-list, framework auto-escape, upstream middleware, DB constraint or RLS that neutralizes it.
+
+Common false-positive traps: ORM methods that are already parameterized; `int()`/UUID parsing that kills injection; React text interpolation (auto-escaped); global middleware that enforces auth (check the router config); `verify=False` only in a test helper; secrets that are documented examples/placeholders; IaC for a sandbox module never instantiated. Also traps in the other direction (false negatives): authorization in middleware that matches paths by prefix (`/admin` vs `/Admin`, trailing slash, `;`); framework defaults turned off in a config file you have not opened.
+
+Where useful and safe, prove it with a **local unit/integration test** that sends the payload. Never exploit live systems. In `full` and `pr` runs stay static: do not import or run the project's code unless the user already allowed running it. Write the reproduction down as the planned test (the "Proof" column of `FIX_PLAN.md`) and run it in `fix`, where permission is asked. Timing a regex or parsing a file on a copy outside the repo is not running project code.
+
+**Confidence levels** (these are the `confidence` values in findings.json)
+| `confidence` | Meaning |
+|---|---|
+| `confirmed` | Full source→sink path read and proven by reading alone (every link visible in the code); or reproduced with a local test. A static run can reach `confirmed` without running anything |
+| `likely` | Path read, one link inferred (e.g., config not visible, dynamic dispatch) |
+| `possible` | Pattern match or partial path ("needs verification"); state exactly what must be checked in `status_reason` |
+
+Report `possible` items in their own report section ("Needs verification") and keep them out of the headline severity counts; do not inflate the findings count with them. This applies to the markdown report. In `findings.json` record them with `"confidence": "possible"` and `status: "open"`; the dashboard counts them as unresolved so they are not lost, and the report's headline counts must say "excluding N needing verification".
+
+**False positives and scanner noise.** When a candidate turns out not to be exploitable, record why. If a scanner or an earlier run reported it (so it will come back), add it to findings.json with `status: "false_positive"` and the proof in `status_reason` (e.g. "`id` parsed with `int()` at orders.py:80; no string reaches the query"), so the next run does not re-raise it. Candidates that only you considered and dismissed need no record. Never add suppressions (`nosemgrep`, `.gitleaksignore`) without a justification comment.
+
+## Severity rating (SKILL phase 9)
+Primary rating = **Likelihood × Impact**, adjusted for context. CVSS v4.0 is optional and secondary. The result is the `severity` value in findings.json: `critical`, `high`, `medium`, `low` or `info` (the matrix's "Info/Low" cell means pick one and justify it).
+
+**Likelihood** (H/M/L): High = unauthenticated or any-user, internet-facing, automatable, no special conditions. Medium = requires an account, a specific role, user interaction, or non-default config; also a race that any logged-in user can win reliably by sending requests in parallel (no lock, no unique constraint), and a fallback secret that is used whenever one environment variable is missing. Low = requires admin/insider, local access, a narrow race window that needs many attempts or luck, or chained bugs.
+**Impact** (H/M/L): High = RCE, full DB read/write, auth bypass/account takeover, cross-tenant access, PAN/PHI/credential exposure at scale, money movement. Medium = limited data exposure, single-user takeover requiring interaction, stored XSS in a low-privilege area, DoS of one feature. Low = information leaks aiding other attacks, missing hardening with no direct exploit.
+
+| | Impact H | Impact M | Impact L |
+|---|---|---|---|
+| **Likelihood H** | Critical | High | Medium |
+| **Likelihood M** | High | Medium | Low |
+| **Likelihood L** | Medium | Low | Info/Low |
+
+Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or mass exploitability (wormable, automatable). Adjust **down** for internal-only exposure or privileged-auth requirements. State the rationale in one sentence.
+
+**Anchors and the matrix.** The anchors in SKILL.md ("Severity quick guide") and the calibration examples below are worked examples of this matrix for the common case. When your likelihood or impact differs from the common case (the race needs a narrow window and the gain is capped; the IDs are random; the service is internal only), the matrix wins: rate by the matrix and say why in the one-line rationale. Never pick the anchor silently when the matrix disagrees.
+
+**By-ID access to other people's records (IDOR).** High by default. Critical only when all three hold: the IDs can be enumerated (sequential or guessable), nothing throttles enumeration, and the records are sensitive or span tenants. Any one missing: high.
+
+**Classes the short guide does not spell out**
+| Class | Rating | Why |
+|---|---|---|
+| Secret or config disclosure without login (debug route, exposed `.env`, config dump) | critical when it yields live secrets; high when only internal settings | L H, I H |
+| Arbitrary file read or write | critical if it reaches secrets or code (config, keys, templates, the app's own files); else high | impact decides |
+| Predictable or non-expiring password-reset or invite tokens | high | account takeover, needs guessing or timing |
+| CI script injection (untrusted PR title, branch name) with secrets or a write token in scope | high; critical if it publishes artifacts or reaches deploy credentials | needs a PR, impact H |
+| ReDoS, unbounded input, other denial of service | medium; high only when unauthenticated and trivially repeatable against a critical service | availability only |
+| Cookie without `Secure`/`HttpOnly`/`SameSite` on the session cookie | medium | needs another weakness to use |
+| Missing security headers (CSP, HSTS, `nosniff`, frame options), flags on a non-session cookie | low | hardening, no direct exploit |
+| Money race (double spend, double refund) | high when parallel requests win reliably; medium when the window is narrow and the gain capped | see Likelihood |
+| Fallback secret in code (`env or 'changeme'`) | high; critical when the deployment files show the variable is not set | see Likelihood |
+| Weak password hashing | medium | needs a database leak first (L), impact H |
+
+**Calibration examples**
+- **Critical**: unauthenticated SQLi on `/login`; RCE via `pickle.loads` of a cookie; `pull_request_target` workflow that runs fork code with a publish token; JWT accepted with `alg:none`; hard-coded live cloud admin key in a public repo.
+- **High**: IDOR returning any customer's invoices to any logged-in user; SSRF reaching IMDSv1; mass assignment allowing `role=admin`; stored XSS in an admin-viewed field; LLM agent with `run_shell` tool fed by retrieved web content.
+- **Medium**: reflected XSS requiring a click with CSP partially mitigating; missing rate limit on login (credential stuffing); open redirect used in OAuth flow; verbose stack traces exposing internals; known-CVE dependency with plausible but unconfirmed reachability.
+- **Low**: missing `HttpOnly` on a non-session cookie; `X-Powered-By` disclosure; weak hash used for non-security cache keys flagged by a scanner; missing HSTS `preload`.
+- **Info**: defence-in-depth suggestions; ASVS documentation requirements needing manual verification; unreachable vulnerable code paths worth cleaning up.
+
+**Optional CVSS v4.0** (FIRST spec). Always label the nomenclature: `CVSS-B` (Base only), `CVSS-BT`, `CVSS-BE`, `CVSS-BTE`. Base metrics: AV, AC, AT (attack requirements, new), PR, UI, VC/VI/VA (vulnerable system), SC/SI/SA (subsequent systems, replacing v3 "Scope"). Threat: E (Attacked/POC/Unreported). Example: `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N` (CVSS-B). Bands: None 0.0; Low 0.1–3.9; Medium 4.0–6.9; High 7.0–8.9; Critical 9.0–10.0. Compute the numeric score with the FIRST calculator; do not guess it (MacroVector scoring is not linear). CVSS is not a risk score: regulatory and monetary impact are outside CVSS, which is why likelihood × impact stays primary.
+
+## Finding template (SKILL phase 9)
+Each finding appears twice: as a record in `security-audit/findings.json` (machine-readable, schema in findings-lifecycle.md) and as a section in the report (human-readable). Use the **same `id`** in both. The table rows below use the findings.json field names, so the two never drift.
+
+**How much to write per finding.** The full template below is for **critical and high** findings only. **Medium, low and info** findings get the heading, the field table (put the source → sink path in the `locations` row) and the developer brief, nothing else. Say each thing once: the developer brief's "what is wrong" replaces a separate description when it says the same, and `FIX_PLAN.md` links to the report section instead of repeating it. A 30-finding report should be something a developer reads in one sitting.
+
+~~~~markdown
+### SCA-2026-012: SQL injection in `GET /api/orders?sort=` allows reading all customer records
+| Field (findings.json) | Value |
+|---|---|
+| `severity` | **critical** (Likelihood H: unauthenticated, internet-facing, automatable; Impact H: full DB read incl. PII). Optional: CVSS-B 9.3 `CVSS:4.0/...` |
+| `confidence` | confirmed (local test `test_orders_sort_injection` reproduces) |
+| `category` | A05:2025 Injection (A03:2021) |
+| `cwe` | CWE-89 |
+| `asvs` | `v5.0.0-1.2.4` (exact IDs: standards-map.md §5.1; for anything not listed there cite chapter and section, e.g. "ASVS v5.0.0 V1.2") |
+| `compliance` | PCI DSS 4.0.1 6.2.4 (only when a compliance target was named) |
+| `locations` | `db/query.py:47` (sink); `app/api/orders.py:81` (source) |
+| `status` | open · `status_reason`: (required for mitigated / no_fix_available / false_positive) |
+| `fix` | `commit` (or "uncommitted" plus `files`), `pr`, `test` (or `verification` when no test is possible), `check`; filled once fixed |
+
+**Source → sink.** `request.args["sort"]` (orders.py:81) → `build_query(sort)` (db/query.py:40) → `cursor.execute(f"... ORDER BY {sort}")` (db/query.py:47)
+
+**Description.** What is wrong and why existing controls (ORM, validation, WAF) do not stop it.
+
+**Exploit scenario (attacker's view).** Preconditions: none. 1) I request `/api/orders?sort=id` and note normal ordering. 2) I send `sort=(CASE WHEN (SELECT substr(password_hash,1,1) FROM users LIMIT 1)='$' THEN id ELSE total END)` and observe ordering changes, giving me a boolean oracle. 3) I script extraction of the `users` table. No destructive payloads used; described conceptually.
+
+**Impact.** Full read of `users`, `orders` (names, addresses, emails). Regulatory: personal data breach → GDPR Art 32/33 notification assessment; if PAN were present → PCI DSS Req 3/6.2.4.
+
+**Remediation.**
+```diff
+- cursor.execute(f"SELECT ... ORDER BY {sort}")
++ ALLOWED = {"id": "id", "date": "created_at", "total": "total"}
++ col = ALLOWED.get(sort, "id")          # identifiers cannot be bound; allow-list them
++ cursor.execute(f"SELECT ... ORDER BY {col}")
+```
+Defence in depth: least-privilege DB role; generic error responses.
+
+**References.** CWE-89; OWASP SQL Injection Prevention Cheat Sheet; OWASP Query Parameterization Cheat Sheet.
+
+**Developer brief.** *What is wrong:* the "sort by" option is pasted straight into a database query, so a visitor can make the database run their own query. *What an attacker gets:* every customer's name, address and password hash, without logging in. *Fix:* only accept the three column names we support (done in the diff above); 1 file, effort S. *Could break:* clients sending any other `sort` value now get the default order. *You must do:* nothing outside code; if logs show odd `sort=` values with `SELECT`/`CASE`, treat it as a possible breach (fix-playbooks-code.md, "Was it exploited?").
+
+**Verification.** `test_orders_sort_rejects_expression`: sends the payload, asserts ordering falls back to `id` and response is 200 with no data change. Fails before fix, passes after. Re-run semgrep rule `<id>`: 0 results.
+~~~~
+
+The matching findings.json record carries `id`, `fingerprint`, `title`, `severity`, `confidence`, `category`, `cwe` (array), `asvs` (array), `compliance` (array), `locations` (array of `{file, line}`), `status`, `status_reason`, `fix` (`commit`, `files`, `test`, `verification`, `check`, `pr`: see the table in findings-lifecycle.md), `first_seen`, `last_seen`, `history`; plus `compensating_controls`, `risk_acceptance`, `ticket`, `due`, `next_review`, `action_owner`, `regressed` when the status needs them. Description, exploit scenario, impact and remediation live only in the report.
+
+IDs: `SCA-<year>-<nnn>`, never reused; keep the existing ID when re-finding the same issue (findings-lifecycle.md). Title formula: **vulnerability + location + impact**. Group findings with one root cause (e.g., "no ownership check in `BaseController.get_object`, affects 14 endpoints") under one ID, listing each location in `locations`.
+
+**Scanner results and duplicates.** A scanner hit you confirm becomes a normal finding with your own severity and confidence, not the tool's. When several tools (and your manual review) flag the same root cause, write one finding and list the tools in the report's evidence line. Match duplicates on CWE + file + symbol (the same three parts as the `fingerprint`; recipe in findings-lifecycle.md), not on line number.
+
+## Report skeleton (SKILL phase 9)
+Write it to `security-audit/SECURITY_AUDIT_<YYYY-MM-DD>.md` (the nightly CI job uses the newest such file as the fix-PR body). Optional extras go in the same folder: `findings.sarif`, `sbom.cdx.json`. Raw scanner output stays out of `security-audit/` (see tooling.md, ground rule 8).
+```markdown
+# Security Audit Report: <project>
+Commit: <full SHA> · Branch: <branch> · Date: <YYYY-MM-DD HH:MM UTC> · Auditor: Claude (secure-code-auditor)
+
+## 1. Executive summary
+3–6 sentences for non-engineers: overall posture, count by severity, top 3 risks in business terms, what was fixed, what remains.
+| Critical | High | Medium | Low | Info |
+
+## 2. Scope
+In/out of scope paths, ASVS target level, frameworks requested, run mode (full / nightly / pr), limitations (static only, no prod access, tools unavailable).
+**Coverage**: what was reviewed in depth, what was sampled, what was excluded and why (vendored, generated, fixtures, budget ran out). A reader must be able to tell "no findings" from "not looked at".
+
+## 3. Methodology
+Phases above; tools and versions run; manual review areas; threat model summary (STRIDE table); attack surface table.
+
+## 4. Findings summary
+| ID | Title | Severity | Confidence | CWE | OWASP 2025 | Location | Status (findings.json `status`; for `fixed` add the commit) |
+
+## 5. Detailed findings
+(Finding template, ordered by severity, then exposure: internet + unauthenticated first. Full template for critical/high; field table + developer brief for the rest.)
+
+## 6. Compliance mapping
+Table: finding ID → PCI / SOC 2 / ISO / HIPAA / GDPR / SSDF / CRA controls (from compliance-map.md). Statement that code review alone does not establish compliance.
+
+## 7. Residual risk and recommendations
+Unfixed findings with owner and rationale; areas not reviewed; `possible` (needs verification) items; process recommendations (branch protection, CI gates, SBOM per release).
+
+## 8. Run log
+One line per run, newest last; every mode appends here (`fix` and `verify` update this report in place and do not start a new one).
+| Date (UTC) | Mode | What changed (status changes by finding ID; "no change" if none) | Tests run and result |
+
+## Appendix
+A. Tool commands, versions, raw output locations (redacted secrets)
+B. Attack surface and threat model tables
+C. SBOM reference
+D. Fix PRs and verification evidence (PR URL, reviewer, head/merge SHA)
+```
+
+## Developer brief (every finding) and FIX_PLAN.md
+The reader is a developer without a security background and nobody to ask. Each finding's report section ends with a **developer brief** of five short parts, in words a new team member would understand (explain a term the first time it appears):
+1. **What is wrong**: one sentence, no acronyms.
+2. **What an attacker gets**: the concrete outcome for this app ("can download any customer's invoice"), and who can do it (anyone on the internet / any logged-in user / an admin).
+3. **Fix**: the steps, the files and the effort. In a `full` audit take the effort and "needs a human?" from the playbook file's index tables and the steps from the topic reference you already loaded; open the playbook section itself only for leaked-secret and CI findings, where the human steps must be exact. In `fix`, take them from the playbook section. Effort scale (the same everywhere in this skill): **S** = an hour or a few, one place; **M** = about a day, several files or a staged change; **L** = days to weeks: a migration, a design change or coordination with other teams.
+4. **Could break**: the legitimate behaviour that changes, and the rollout step that avoids an outage.
+5. **You must do**: actions outside the code, or "nothing outside code".
+
+Also write `security-audit/FIX_PLAN.md` on every `full`, `nightly` and `fix` run (update it in place; tick items as they are done). It is the worklist; the report is the evidence. Skeleton:
+
+~~~~markdown
+# Security fix plan: <app> (<date>, commit <sha>)
+**Where things stand:** 3 critical, 5 high open. 2 need action from you today (section 1).
+
+## 1. Do these first (only a person can)
+| # | Action | Type | Why | Where | Exact steps | How to confirm | Finding | Done |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Rotate the Stripe secret key | closing (blocks `fixed`) | It is in git history; anyone with repo access can charge cards | Stripe dashboard → Developers → API keys | 1) Roll key 2) update `STRIPE_KEY` in the secret manager 3) redeploy 4) revoke the old key | Old key returns 401 | SCA-2026-003 | [ ] |
+
+## 2. Code fixes, in order
+| Order | Finding | In plain words | Who | Proof (test) | Status |
+|---|---|---|---|---|---|
+| 1 | [SCA-2026-001](SECURITY_AUDIT_2026-12-07.md#sca-2026-001) | Anyone can read any invoice by changing the number in the URL | Claude | `test_invoice_other_tenant_404` | fixed |
+
+## 3. Needs a decision or more time
+| Finding | Why it can't just be fixed | Options (recommended first) | Stop-gap in place | Review by |
+|---|---|---|---|---|
+
+## 3a. Decisions taken for you, and behaviour that changed
+| Finding | Decision (the safest option that keeps existing users working) | What users or other systems will notice | How to reverse or choose differently |
+|---|---|---|---|
+
+**Pre-existing tests changed** (never deleted): `<test file::name>`: what changed (setup only, or an assertion) and why. "None" if none.
+**New files**: `<path>`: what it is (test, helper, migration). "None" if none.
+**Schema changes**: `<table.column>`: what was added, how it is applied (migration file or start-up statement) and how to undo it. "None" if none.
+
+## 3b. Prove the fixes
+The exact commands to install test dependencies and run the new tests, per service, and what a pass looks like. Findings stay `fix_pending` until these pass; then run `/secure-code-auditor verify`.
+
+## 4. Was anything already exploited?
+Checks to run on production logs for the critical/high items above, and what result means "get help now".
+
+## 5. Keeping it fixed
+Tests added, CI gate status, next scheduled audit.
+~~~~
+
+Action **Type** is `closing` (the finding cannot be `fixed` until it is done) or `follow-up` (log checks, notifications, clean-up, live checks after a static test, rotation of secrets that were only reachable through a now-fixed hole; does not block `fixed`). The developer ticks `[x]` in the Done column; that tick is what `verify` reads.
+
+Keep the plan short. Section 2 has exactly these six columns, one short phrase per cell, and its Finding cell links to the finding's section in the report. Never copy developer-brief text (fix steps, effort, "could break") into the plan: the report holds it once. Changed files go in `fix.files` in findings.json, not in the table. Other rules for the plan: order by risk, then by dependency (a central auth fix before the 14 routes that need it); group by root cause; every row names its proof; never write "consult a security expert" as a step: write the decision that is needed and the information the decider needs.
+
+## Optional SARIF 2.1.0 output
+Emit when the user wants code-scanning integration (e.g., GitHub upload). Shape (verify against the SARIF 2.1.0 schema and GitHub's ingestion docs before relying on extra properties):
+```json
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [{
+    "tool": { "driver": {
+      "name": "secure-code-auditor", "version": "1.0.0",
+      "rules": [{
+        "id": "SCA-2026-012", "name": "SqlInjectionOrderBy",
+        "shortDescription": { "text": "SQL injection in ORDER BY" },
+        "helpUri": "https://cwe.mitre.org/data/definitions/89.html",
+        "properties": { "tags": ["security", "CWE-89", "A05:2025"], "security-severity": "9.3" }
+      }]
+    }},
+    "versionControlProvenance": [{ "repositoryUri": "<repo>", "revisionId": "<full SHA>" }],
+    "results": [{
+      "ruleId": "SCA-2026-012", "level": "error",
+      "message": { "text": "request.args['sort'] reaches cursor.execute unparameterized" },
+      "locations": [{ "physicalLocation": {
+        "artifactLocation": { "uri": "db/query.py" },
+        "region": { "startLine": 47 } } }],
+      "codeFlows": [{ "threadFlows": [{ "locations": [
+        { "location": { "physicalLocation": { "artifactLocation": { "uri": "app/api/orders.py" }, "region": { "startLine": 81 } } } },
+        { "location": { "physicalLocation": { "artifactLocation": { "uri": "db/query.py" }, "region": { "startLine": 47 } } } }
+      ]}]}],
+      "partialFingerprints": { "primaryLocationLineHash": "<stable hash>" }
+    }]
+  }]
+}
+```
+Level mapping: Critical/High → `error`, Medium → `warning`, Low/Info → `note`.
+
+## Safe-fix protocol
+Apply to every fix. Fixes must not break functionality and must produce evidence.
+1. **Branch** (git repos; in a plain folder skip branch/commit/PR steps, set `fix.commit` to `uncommitted` and list the changed files per finding in `fix.files`): interactive, work on a branch such as `security/SCA-2026-012-orders-sort-sqli` from the audited SHA, and commit only if the user asked for commits. In CI, stay on the branch the workflow checked out (e.g. `security-audit/nightly`) and never push. Never commit to the default branch.
+2. **Failing test first**: add a test that sends the exploit payload (or asserts the missing check) and fails on current code. Whenever the test can run, run it before the fix and see it fail; with no git, copy the files you are about to change to a folder outside the repo before the first edit, so any test (including one written after its fix) can be shown to fail on the old version. If nothing can run, write the test first anyway and record it as not executed. Commit it with the fix or just before.
+3. **Minimal, framework-native fix**: bound parameters, ORM query API, auto-escaping templates, built-in CSRF, DTO/allow-list binding, policy objects, `execFile` argv. No hand-rolled sanitizers when the framework has one. Keep the diff small and scoped to the finding.
+4. **Preserve contracts**: same API shape and status codes for legitimate input. If legitimate-but-dangerous input must now be rejected, say so in the PR and offer a feature flag or deprecation path.
+5. **Run the full test suite** plus linters/type checks. All previously passing tests must still pass. Keep the run from dirtying the repo: `PYTHONDONTWRITEBYTECODE=1` for Python (plus `-p no:cacheprovider` with pytest), `--no-cache` or `--cache=false` style flags where the runner has them, coverage and snapshot writing off.
+6. **Re-scan and re-exploit**: re-run the relevant scanner rule and the original exploit test; both must be clean. No scanner installed: re-run the "Grep first" line of the reference that found the weakness, confirm the old hit is gone, and store that line (or the test id) in `fix.check`.
+7. **Never weaken a control to make tests pass**: do not disable CSRF, loosen CORS, skip auth in tests globally, add broad `# nosec`/`nosemgrep`/allow-list entries, lower a scanner gate, or delete a failing test. When a previously passing test fails after a fix, decide which of two cases it is:
+   - *It relied on the insecure path* (posted an unsigned webhook, logged in without a CSRF token): change the test's **setup** so it uses the secure path (sign the request), and keep its assertions.
+   - *It shows a legitimate feature that went through the hole* (a redirect to the help centre, a client sending an extra field): keep the feature working through an allowlist or flag, and keep the test.
+   Never delete the test. List every changed pre-existing test with the reason in `FIX_PLAN.md` section 3a (and in the PR when there is one). Test-only speed settings (a lower password-hash cost in the test helper) are allowed when one test asserts the production value. A test for a finding you are leaving `open` may be added only as an expected failure or a skip whose reason names the finding ID; say so in `FIX_PLAN.md` section 5. That is not lowering a gate: the suite stays green and the gap stays visible.
+8. **Group by root cause**: one central fix (middleware, base class, query helper) beats 14 local patches. But never bundle unrelated fixes; reviewers must be able to approve each change.
+9. **Record evidence**: PR description includes finding ID, CWE/OWASP IDs, before/after test names, scan diff, and links back to the report. After merge, record PR URL, **independent reviewer** (not the author, not Claude), head SHA, merge SHA, and date in the report's Appendix D. Set the finding's `status` to `fixed` with `fix.commit`, `fix.pr` and `fix.test` (or `fix.verification`) once the test has passed and closing human actions are done; until then `fix_pending` (findings-lifecycle.md).
+10. **Secrets**: rotation/revocation comes first and is done by the user; code changes (moving to a secret manager) follow; history rewriting is last and optional. Never print the secret value: mask it by the SKILL.md rule (at most first 4 + last 4, never more than a quarter of the value, type and length only under 16 characters; a public prefix such as `whsec_` or `sk_live_` does not count as masking).
+11. **Stop and ask** when a fix needs a design decision (new authorization model, breaking API change, data migration, key rotation) rather than guessing. Unattended, don't ask: record it as an `open` finding with the recommendation.
+12. **Schema changes without a migration framework**: only additive changes (a new nullable column or a new table), written so they can run twice without harm (`CREATE TABLE IF NOT EXISTS`; for a column, check that it is missing before `ALTER TABLE ... ADD COLUMN`), placed next to the app's existing schema set-up. Never drop or rewrite data. Record it under "Schema changes" in `FIX_PLAN.md` section 3a with how to undo it. Interactive runs ask first (it is a schema change); unattended runs leave the finding `open`.

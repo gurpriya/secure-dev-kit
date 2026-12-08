@@ -1,0 +1,159 @@
+# Findings lifecycle: fixed, not fixed, and can't be fixed
+
+**Load when:** writing or updating `security-audit/findings.json`, re-auditing an app that has earlier findings, or when a finding can't be fixed in code right now.
+
+Not every finding ends in a code fix. Auditors don't expect zero findings. They expect every finding to have **a status, an owner, a reason and a date**. An undocumented open Critical fails an audit; a documented, approved, time-boxed risk acceptance with compensating controls usually passes.
+
+## Statuses (use exactly these values)
+
+| Status | Meaning | Required fields |
+|---|---|---|
+| `open` | Confirmed, not yet addressed. | `severity`, `first_seen` (required for every status except `fixed` and `false_positive`) |
+| `fix_pending` | A fix is written but not yet proven or not yet complete: the test has not been run, the change is not in the tree that ships (CI runs: not on the audit branch), or a human action that closes the exposure (rotate the key, lock the bucket) is still outstanding. Counts as unresolved. | `fix` (what changed, which test), `status_reason` (exactly what it is waiting for), `first_seen`; optional `due` |
+| `fixed` | Code/config changed **and** the regression test passed (locally or in CI) **and** every human action needed to close the exposure is confirmed done. | `fix.commit` (a SHA, or `"uncommitted"` plus `fix.files`), `fix.test` (or `fix.verification` when no test is possible) |
+| `mitigated` | Root cause still present, but a compensating control blocks exploitation (WAF rule, feature flag off, network isolation, input gate upstream). | `status_reason`, `compensating_controls` |
+| `accepted_risk` | Business owner knowingly accepts the risk for a limited time. | `risk_acceptance.owner`, `.approved_by`, `.approved_on`, `.expires` (≤ 12 months; ≤ 90 days for Critical/High; the validator rejects longer), `.justification` |
+| `no_fix_available` | No upstream patch or no feasible fix exists yet (vulnerable dependency without release, vendor/legacy system, hardware/protocol limit). Always paired with a mitigation plan. | `status_reason`, `compensating_controls`, `next_review` |
+| `deferred` | Will be fixed, scheduled later. | `due` (and a `ticket` link, strongly recommended) |
+| `false_positive` | Investigated, not exploitable. | `status_reason` with the proof (e.g. "input is a server-generated UUID, never user-controlled; see file:line") |
+
+**A finding whose `accepted_risk`, `deferred` or `no_fix_available` date has passed counts as `open` again for reporting.** The dashboard flags it as expired.
+
+## What to do when something can't be fixed
+
+Work down this list and record what you did:
+
+1. **Is it really unfixable?** Most "can't fix" cases are "can't fix the easy way." Look for: a patched fork or backport; a different library; disabling the vulnerable feature/endpoint; removing the dependency; a framework setting that neutralises the sink.
+2. **Vulnerable dependency with no fixed version.**
+   - Check reachability: is the vulnerable function actually called? (`govulncheck`, `osv-scanner --call-analysis`, manual trace). If not reachable, record it as `mitigated` or `false_positive` with the evidence, and consider a VEX statement (`not_affected` + justification such as `vulnerable_code_not_in_execute_path`).
+   - If reachable: wrap or validate input before it reaches the library, pin and monitor, watch the advisory, set `next_review` to 30 days.
+3. **Design-level issue (e.g. IDs are sequential, no tenant column, legacy auth protocol).** Add a compensating control now (authorization check at the gateway, rate limits, monitoring/alerting on enumeration patterns) and open a `deferred` ticket for the redesign.
+4. **Third-party / vendor / platform issue you don't control.** Record the vendor ticket, restrict exposure (network allowlist, least privilege credentials), add detection, mark `no_fix_available`.
+5. **Fix would break a customer contract or needs a migration.** Ship the safe default for new clients behind a flag, set a deprecation date, mark `deferred` with `due`.
+6. **Needs a human outside code** (rotate a leaked key, change a cloud org policy, enable branch protection, buy a WAF). If nothing has been changed yet, keep it `open`; once the code/config part is written, use `fix_pending`. Either way set `action_owner: "user"`, give exact steps, and never mark it `fixed` until the user confirms.
+
+**What blocks `fixed`, and what doesn't.**
+
+Blocking:
+- The regression test has not passed.
+- The change is not in the working tree the developer will ship from. Interactive runs: an uncommitted or unmerged change whose test passed counts as `fixed`, with `fix.commit: "uncommitted"` and `fix.files` listing every changed file. CI runs: the change must be on the audit branch.
+- A human action that *closes the exposure* is outstanding: a credential whose disclosure is certain is not yet rotated, a public bucket is not yet locked, a CI or cloud setting is not yet changed.
+
+Not blocking (track these in `FIX_PLAN.md` as follow-ups): "was it exploited?" log checks, breach-notification assessments, purging git history after rotation, clean-up of old data, the live check that goes with a passed static policy test, hardening beyond the finding.
+
+**When rotation is a closing action.** Only when disclosure is certain: the value is in the repo, an image, a log, or is returned by an endpoint that needs no exploit (an unauthenticated debug or config route). When a secret was merely *reachable* through a vulnerability that is now fixed (path traversal, SQL injection, code execution that needed a crafted request), nobody can tell from the code whether it was read. Rotation is then a follow-up: the developer decides after the "Was it exploited?" log checks. Record that follow-up in `FIX_PLAN.md` section 1 with Type `follow-up`; the finding can be `fixed`.
+
+**Config, CI and IaC findings proven by a static policy test.** If the test passed and the playbook has no `[You]` step that changes a setting or rotates something, the finding is `fixed`; the live check (a fork-PR run, `docker run ... id`, a scanner) goes to `FIX_PLAN.md` as a follow-up. If the playbook has such a `[You]` step, the finding is `fix_pending` until that step is ticked.
+
+**How an action gets ticked.** The developer ticks the row in `FIX_PLAN.md` (`[x]`) or says so in chat. A tick is enough: `verify` mode and the nightly run then move `fix_pending` to `fixed` once the test passes, and copy the row's "How to confirm" text plus "ticked by developer on <date>" into `fix.verification`. If the developer pasted non-secret output of the check, add it there too. If the fix is gone, the finding goes back to `open`.
+
+**Never** mark something `accepted_risk` yourself. Claude can draft the justification and compensating controls; a named human approves it. Leave `approved_by` empty and `status` as `open` until they do, and tell them.
+
+## Stable IDs across re-audits
+
+When `security-audit/findings.json` already exists, **update it rather than replacing it**:
+- Each finding has a stable `id` (e.g. `SCA-2026-014`) and a `fingerprint`: the first 16 hex characters of `sha256("<CWE>|<path>|<symbol>")`, three parts joined by `|`, UTF-8, no spaces around the bars. Line numbers move; never put them in.
+  - **CWE**: the first entry of the finding's `cwe` array (put the root-cause CWE first), written `CWE-639`. A scanner-only finding with no CWE uses the rule id.
+  - **path**: `locations[0].file`, repo-relative with forward slashes and no leading `./`. Make `locations[0]` the sink, or for a missing control the handler that lacks it.
+  - **symbol**: for code, the enclosing route or function as `module.function` (`invoices.show`); for a missing control, the handler that lacks it; for config, the key path or directive (`on.pull_request_target`, `ENV APP_SECRET_KEY`, `services.web.environment.DEBUG`); for a dependency, the package name without version.
+  - Examples: `CWE-639|app/handlers/invoices.py|invoices.show` → `02d5ac2a5043629a`; `CWE-829|.github/workflows/ci.yml|on.pull_request_target` → `17c6d57262369522`; `CWE-798|Dockerfile|ENV APP_SECRET_KEY` → `1ceeb8dbf92f7a7d`.
+  - Compute it, don't invent it: `printf '%s' 'CWE-639|app/handlers/invoices.py|invoices.show' | shasum -a 256 | cut -c1-16` (or `sha256sum`).
+  - An existing file whose fingerprints were made another way: keep them. Match old findings on CWE + file + symbol by eye, and use this recipe for new findings only.
+- Same fingerprint found again → keep the `id`, `first_seen`, and any human-entered fields; update `last_seen` and locations.
+- A previously `fixed` finding found again → status `open`, set `regressed: true`.
+- A previously `open` finding no longer found → don't silently mark it `fixed`; confirm the code path is gone or patched, then set `fixed` with the commit that changed it.
+- Append a line to `history` for every status change: `{ "date", "from", "to", "by", "note" }`. A fix attempt always changes status (`open` → `fix_pending` or `fixed`), so it always gets an entry. Dates are UTC (`YYYY-MM-DD`).
+- A change that is not a status change but that a reader should be able to trace (confidence `likely` → `confirmed` after a test reproduced it, a severity change, a re-scoped finding) gets a note-only entry: `{ "date", "by", "note" }` with no `from`/`to`.
+- **Partly fixed finding** (most of the root cause closed, a remainder needs information or another team): keep one ID, status `fix_pending`, and say in `status_reason` exactly what remains and its review date. Split the remainder into a new finding only when it has a different owner or a different root cause; link the two in `history` notes.
+- A `verify` or nightly run that changes no status adds no `history` entry; it only updates `app.scanned_at` and adds a line to the report's `## Run log`.
+- After a fix, keep `locations` pointing at where the weakness was (so the finding can be re-found if it regresses) and name the new control and test in `fix`. Also record `fix.check`: one command or test id that shows the weakness is gone, so `verify` and nightly runs repeat the same check instead of inventing one. Use a grep that must print nothing (`rg -n 'execute\(f' app/db.py`) or the regression test id.
+
+## The findings.json format
+
+The schema is `schemas/findings.schema.json` inside this skill's folder (the kit repo has the same file at its top level). Minimal example:
+
+```json
+{
+  "schema_version": "1.0",
+  "app": {
+    "name": "billing-api",
+    "repo": "git@github.com:acme/billing-api.git",
+    "team": "Payments",
+    "commit": "9f1c2ab",
+    "branch": "main",
+    "scanned_at": "2026-12-07T14:03:00Z",
+    "scope": "full repository",
+    "auditor": "secure-code-auditor 1.0",
+    "tools": ["semgrep 1.9x", "osv-scanner 2.x", "gitleaks 8.x"],
+    "compliance_targets": ["PCI DSS 4.0.1", "SOC 2"]
+  },
+  "findings": [
+    {
+      "id": "SCA-2026-001",
+      "fingerprint": "a3f9c2d17be04e55",
+      "title": "Any user can read any invoice (missing ownership check)",
+      "severity": "high",
+      "confidence": "confirmed",
+      "category": "A01:2025 Broken Access Control",
+      "cwe": ["CWE-639"],
+      "asvs": ["v5.0.0-8.2.2"],
+      "compliance": ["PCI DSS 6.2.4", "SOC 2 CC6.1"],
+      "locations": [{ "file": "src/routes/invoices.ts", "line": 42 }],
+      "status": "fixed",
+      "status_reason": "",
+      "fix": { "commit": "b71e0d4", "pr": "https://github.com/acme/billing-api/pull/311", "test": "tests/invoices.authz.test.ts::user_cannot_read_other_users_invoice", "files": ["src/routes/invoices.ts", "tests/invoices.authz.test.ts"], "check": "tests/invoices.authz.test.ts::user_cannot_read_other_users_invoice" },
+      "first_seen": "2026-11-02",
+      "last_seen": "2026-12-07",
+      "history": [
+        { "date": "2026-11-02", "from": null, "to": "open", "by": "secure-code-auditor", "note": "found" },
+        { "date": "2026-11-03", "by": "secure-code-auditor", "note": "confidence likely -> confirmed: the new test reproduces it" },
+        { "date": "2026-11-04", "from": "open", "to": "fixed", "by": "dev@acme", "note": "PR #311" }
+      ]
+    },
+    {
+      "id": "SCA-2026-007",
+      "fingerprint": "0c8de1f4a2b9774e",
+      "title": "xml parser dependency vulnerable to entity expansion, no patched release",
+      "severity": "high",
+      "confidence": "likely",
+      "category": "A03:2025 Software Supply Chain Failures",
+      "cwe": ["CWE-776"],
+      "locations": [{ "file": "package-lock.json", "line": 1 }],
+      "status": "no_fix_available",
+      "status_reason": "Upstream advisory has no fixed version yet.",
+      "compensating_controls": ["Request body size capped at 256 KB at the gateway", "DTD processing disabled in parser options"],
+      "next_review": "2027-01-06",
+      "first_seen": "2026-12-07",
+      "last_seen": "2026-12-07"
+    }
+  ]
+}
+```
+
+Fields of `fix` and the owner field:
+
+| Field | What goes in it | When |
+|---|---|---|
+| `fix.commit` | Commit SHA of the fix, or `"uncommitted"` | Always once a fix is written. `"uncommitted"` when there is no git repo or the change is still in the working tree |
+| `fix.files` | Array of every file the fix changed or added, tests included | **Required when `fix.commit` is `"uncommitted"`**; useful otherwise |
+| `fix.test` | Id of the regression test (`file::name`) | Whenever a test exists |
+| `fix.verification` | How it was proven when no test is possible, what a human action's tick confirmed, or "test written, not executed; run in CI" | No test, unrun test, or ticked human action |
+| `fix.check` | One command or test id that shows the weakness is gone | Optional; record it at fix time for `verify` and nightly |
+| `fix.pr` | Pull request URL | When there is one |
+| `action_owner` | `"user"` when a person must act outside code (rotate, change a setting, approve); leave it out when the next step is code | Any status that waits on a person |
+
+Severity values: `critical`, `high`, `medium`, `low`, `info`. Confidence values: `confirmed`, `likely`, `possible` (definitions and the report-side template are in audit-methodology-and-reporting.md).
+
+Rules for the file:
+- `cwe`, `asvs`, `compliance`, `locations` and `compensating_controls` are arrays even with one entry. Dates are `YYYY-MM-DD`; `app.scanned_at` is a UTC date-time. Get it from the clock, don't estimate it: `date -u +%FT%TZ` (and `date -u +%F` for dates).
+- Never delete a finding from the file. Status changes only, each with a `history` entry.
+- **No secret values anywhere in it** (titles, `status_reason`, notes). The file is pushed to a branch and aggregated into the dashboard. Use type + file:line + a masked value by the SKILL.md rule: at most the first 4 and last 4 characters, never more than a quarter of the value, and type and length only for values under 16 characters.
+- It must stay valid JSON even when the run is cut short: write it early, update it as you go. Where you may run commands, validate it after every write with the kit's validator, run from this skill's folder: `python3 scripts/aggregate_findings.py --validate-only <repo>/security-audit/findings.json`. It checks the schema and the status-dependent fields (for example a `fix_pending` without `fix`), needs only the standard library, and writes nothing. The nightly workflow fails the run if the file isn't valid.
+
+## What to tell the user at the end of a run
+
+Give counts by status, then list separately:
+- what you fixed (with commit/test),
+- what needs their action (rotations, approvals, cloud/org settings), each with where, exact steps and how to confirm; the same list is section 1 of `security-audit/FIX_PLAN.md`,
+- what can't be fixed now and the compensating control you put in place or recommend,
+- any expired acceptances or regressions.
