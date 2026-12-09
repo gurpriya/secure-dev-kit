@@ -65,7 +65,7 @@
             "test": { "type": "string" },
             "verification": { "type": "string" },
             "files": { "type": "array", "items": { "type": "string" }, "description": "Files changed by the fix. Required by the skill when commit is \"uncommitted\" (no git, or an uncommitted working tree)." },
-            "check": { "type": "string", "description": "Optional. One command or test id that shows the weakness is gone (a grep that must print nothing, or the regression test). verify and nightly runs re-run it." }
+            "check": { "type": "string", "description": "Optional. One command, runnable verbatim from the repo root, that exits 0 when the weakness is gone: preferably the command that runs the regression test, or a negated grep (! rg -q ...) that cannot match a comment. No prose. verify and nightly runs re-run it." }
           }
         },
         "risk_acceptance": {

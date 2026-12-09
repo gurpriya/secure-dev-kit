@@ -14,6 +14,7 @@ rg -n -i "(local|session)Storage\.setItem\(['\"][^'\"]*(token|jwt|access|refresh
 rg -n 'response_type=token|grant_type=password|code_challenge_method=plain|redirect_uri.*(startsWith|startswith|includes|contains)' .   # §7
 rg -n -i 'httpOnly *[:=] *false|secure *[:=] *false|SESSION_COOKIE_(SECURE|HTTPONLY) *= *False|sessionFixation\(\)\.none|jsessionid' .   # §8
 rg -n '\.cookie\(|set_cookie\(|setcookie\(|new Cookie\(|Cookies\.Append\(' . | rg -v -i 'httponly'   # §8 single-line cookies without HttpOnly
+rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|settings)' -e '(secure|httponly)\s*["\x27]?\s*(if|\?|&&)\s' -e '\b(if|unless)\b[^\n]{0,80}(env|debug|prod)[^\n]{0,80}(secure|httponly)' .   # §8 cookie flag that depends on an environment, debug or config value: what is the default when the value is missing?
 rg -n 'req\.headers\.host|request\.get_host\(\)|HTTP_HOST|X-Forwarded-Host' .      # §5 links built from Host
 rg -n 'Math\.random|random\.random|uuid1|\brand\(' .                                # §5/§8 predictable tokens
 rg -n -i 'create_session|login\(user|req\.login\(|session\[.?user_?id|signIn\(' .   # §3 every login path must enforce MFA
@@ -213,7 +214,9 @@ rg -n "session_regenerate_id|regenerate\(|cycle_key|changeSessionId|reset_sessio
 rg -n -i "httpOnly *[:=] *false|secure *[:=] *false|SameSite *= *None|samesite.*none|SESSION_COOKIE_(SECURE|HTTPONLY) *= *False|jsessionid|use_trans_sid|tracking-mode.*URL" .
 rg -n "\.cookie\(|set_cookie\(|setcookie\(|new Cookie\(|Cookies\.Append\(" . | rg -v -i "httponly"   # single-line calls without HttpOnly (multi-line options need a manual look)
 rg -n "Math\.random|random\.random|uuid1|rand\(" . # in session or token generation
+rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|settings)' -e '(secure|httponly)\s*["\x27]?\s*(if|\?|&&)\s' -e '\b(if|unless)\b[^\n]{0,80}(env|debug|prod)[^\n]{0,80}(secure|httponly)' .   # flag depends on environment/debug/config
 ```
+**Cookie flags that depend on an environment or debug setting are a finding unless the default is secure.** `secure = (ENV == "production")`, `secure: !DEBUG`, `"; Secure" if settings.is_prod else ""` all ship the session cookie without the flag when the value is missing, misspelt (`prod`, `Production`) or the deployment forgot to set it. Do not judge the cookie safe because the flag appears in the code: read what happens with the variable unset. Safe shape: the flag is on unless one explicit switch disables it for local development (`COOKIE_INSECURE_FOR_LOCAL_DEV=1`), and the app refuses that switch or warns loudly when it is not on localhost. The same goes for `HttpOnly` and `SameSite`. Severity: as a session cookie missing the flag (medium). **Fix verification:** a test that builds the login response with the environment variable unset and with an unexpected value and asserts `Secure; HttpOnly; SameSite` on `Set-Cookie`; only the explicit local-development switch removes `Secure`.
 **Requirements (OWASP Session CS).**
 - IDs: ≥64 bits of entropy from a CSPRNG (≥128 bits if self-generated). Opaque, with data kept server-side. Reject IDs the server didn't issue. Never accept IDs in URLs.
 - **Rotate** the ID on login, privilege or role change, MFA completion and password change, and invalidate the old one.
@@ -255,5 +258,5 @@ Hardcoded keys (`api_key = "sk_live_..."`) belong to the secrets workflow in sec
 - [ ] No tokens or session IDs in localStorage/sessionStorage or URLs; BFF or HttpOnly cookies
 - [ ] OAuth: code + PKCE S256, exact redirect_uri, no implicit/ROPC, `state` and `nonce` validated, `iss` checked (mix-up), refresh tokens rotated or sender-constrained, audience-restricted access tokens, account linking on `(iss, sub)`
 - [ ] Session ID rotated on login, privilege change, MFA and password change; all other sessions and refresh tokens revoked on password change/reset; server-side logout; idle + absolute timeouts
-- [ ] Cookies: `__Host-` prefix, Secure, HttpOnly, SameSite=Strict/Lax, Path=/, no Domain
+- [ ] Cookies: `__Host-` prefix, Secure, HttpOnly, SameSite=Strict/Lax, Path=/, no Domain; flags on by default, never switched on only by an environment/debug value
 - [ ] Auth failures, lockouts, MFA changes and password resets logged (without secrets) and alerted on

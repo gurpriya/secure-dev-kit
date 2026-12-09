@@ -32,6 +32,8 @@ You will rarely read every line. Spend depth where an attacker gets the most, an
 | Existing security controls | CSP/headers middleware, rate limiters, validators, CSRF, logging setup, secret manager clients |
 | Tests | Test runner and command; whether security tests exist |
 
+**Hand-written routing or tools.** If `recon.sh` lists no routes for an app that clearly serves HTTP or runs an agent, find the dispatcher and list entry points by hand: `rg -n -e 'PATH_INFO|REQUEST_METHOD|ROUTES\s*=|routes\s*=\s*[\[{]|def (do_GET|do_POST|application|dispatch)\b|startswith\(.?/' .` for routes, and the tool-registry greps in llm-and-ai-apps.md for model-callable tools. Each route and each tool is a row in the attack-surface map.
+
 Useful commands: `git ls-files | sed 's/.*\.//' | sort | uniq -c | sort -rn | head`; `rg -n "route|@app\.|router\.|@(Get|Post|Put|Delete)Mapping|\[Http(Get|Post)" --type-add ...`.
 
 ## Attack surface map (SKILL phase 2)
@@ -130,9 +132,25 @@ Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or m
 | Fallback secret in code (`env or 'changeme'`) | high; critical when the deployment files show the variable is not set | see Likelihood |
 | Weak password hashing | medium | needs a database leak first (L), impact H |
 
+**Agent and LLM findings.** "Untrusted content" is text the developer and the signed-in user did not write: an inbound email, a web page, a knowledge-base upload, an MCP tool description or result, a record another party wrote. Rate by what a steered model can make a tool do and whether a person stands in between.
+| Finding | Rating | Why |
+|---|---|---|
+| Untrusted content can drive a tool that runs code, moves money, changes roles or sends data out, with no human in between (unattended agent, auto-ingested document, auto-loaded remote tool) | critical | the attacker needs no account: L H, I H |
+| Same, but a signed-in user has to paste or open the content first; or the reachable tools are read-only within the caller's tenant | high | needs interaction, or impact is bounded |
+| Code execution through a tool (`eval`, shell, unsafe deserialization, file write into code) | rate as the underlying sink: critical when any ordinary role can type the input; high or lower by the matrix only when an already-authorized operator must type it themselves and gains nothing they did not have | the model adds no barrier; it is a route to the sink |
+| Tool without its own tenant or role check (cross-tenant read or write by asking) | high; critical under the IDOR rule above (enumerable, unthrottled, sensitive) or when it moves money | same as IDOR/BFLA |
+| Cross-tenant retrieval (RAG without a tenant filter) | high; critical when one request dumps many tenants' documents | same as cross-tenant access |
+| Secrets in the system prompt | high (critical if it is a live cloud or admin credential any user can extract) | one question leaks it |
+| Approval the model can forge or replay; hand-off that raises the role; MCP server that accepts a caller-claimed tenant | high; critical when no login is needed or the action moves money without limit | privilege escalation |
+| Third-party MCP server can shadow a built-in tool or change approved definitions | high | needs a hostile or compromised server |
+| Memory or notes poisoning across users | high; medium when it only affects the writer's own later sessions | persistence |
+| Prompt trace or log containing PII or secrets readable by other tenants | high (medium when only the tenant's own staff can read it) | cross-tenant disclosure |
+| Prompt injection possible but no privileged tool and no way to send data out | medium | the model can only mislead its own user |
+| Missing step, time or cost limit on an agent loop | medium | cost and availability only |
+
 **Calibration examples**
-- **Critical**: unauthenticated SQLi on `/login`; RCE via `pickle.loads` of a cookie; `pull_request_target` workflow that runs fork code with a publish token; JWT accepted with `alg:none`; hard-coded live cloud admin key in a public repo.
-- **High**: IDOR returning any customer's invoices to any logged-in user; SSRF reaching IMDSv1; mass assignment allowing `role=admin`; stored XSS in an admin-viewed field; LLM agent with `run_shell` tool fed by retrieved web content.
+- **Critical**: unauthenticated SQLi on `/login`; RCE via `pickle.loads` of a cookie; `pull_request_target` workflow that runs fork code with a publish token; JWT accepted with `alg:none`; hard-coded live cloud admin key in a public repo; LLM agent with a `run_shell` tool that acts on retrieved web content or inbound email with no human in between.
+- **High**: IDOR returning any customer's invoices to any logged-in user; SSRF reaching IMDSv1; mass assignment allowing `role=admin`; stored XSS in an admin-viewed field; an agent whose tools read the caller's tenant data and render markdown images, steered by a document the user uploads.
 - **Medium**: reflected XSS requiring a click with CSP partially mitigating; missing rate limit on login (credential stuffing); open redirect used in OAuth flow; verbose stack traces exposing internals; known-CVE dependency with plausible but unconfirmed reachability.
 - **Low**: missing `HttpOnly` on a non-session cookie; `X-Powered-By` disclosure; weak hash used for non-security cache keys flagged by a scanner; missing HSTS `preload`.
 - **Info**: defence-in-depth suggestions; ASVS documentation requirements needing manual verification; unreachable vulnerable code paths worth cleaning up.
@@ -143,6 +161,8 @@ Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or m
 Each finding appears twice: as a record in `security-audit/findings.json` (machine-readable, schema in findings-lifecycle.md) and as a section in the report (human-readable). Use the **same `id`** in both. The table rows below use the findings.json field names, so the two never drift.
 
 **How much to write per finding.** The full template below is for **critical and high** findings only. **Medium, low and info** findings get the heading, the field table (put the source → sink path in the `locations` row) and the developer brief, nothing else. Say each thing once: the developer brief's "what is wrong" replaces a separate description when it says the same, and `FIX_PLAN.md` links to the report section instead of repeating it. A 30-finding report should be something a developer reads in one sitting.
+
+**Many critical/high findings: write per root cause.** Group findings that share a root cause or a control (six tools with no tenant check; three files with the same committed key) under **one** full write-up: the full template once, for the group, with a small table of the member findings (ID, location, one-line difference, test). Each finding keeps its own ID and its own findings.json record; in the report the others are a heading plus "see <group section>". Above about 15 critical/high findings, also shorten what is left: full template for criticals, and for highs a five-line form (what is wrong, where, the exploit in one sentence, the fix, the test). Say in the executive summary that this was done. Target a report under about 40 KB; if it is larger, something is written twice.
 
 ~~~~markdown
 ### SCA-2026-012: SQL injection in `GET /api/orders?sort=` allows reading all customer records
@@ -209,7 +229,7 @@ Phases above; tools and versions run; manual review areas; threat model summary 
 | ID | Title | Severity | Confidence | CWE | OWASP 2025 | Location | Status (findings.json `status`; for `fixed` add the commit) |
 
 ## 5. Detailed findings
-(Finding template, ordered by severity, then exposure: internet + unauthenticated first. Full template for critical/high; field table + developer brief for the rest.)
+(Finding template, ordered by severity, then exposure: internet + unauthenticated first. Full template for critical/high, once per root cause; field table + developer brief for the rest.)
 
 ## 6. Compliance mapping
 Table: finding ID → PCI / SOC 2 / ISO / HIPAA / GDPR / SSDF / CRA controls (from compliance-map.md). Statement that code review alone does not establish compliance.
@@ -260,7 +280,7 @@ Also write `security-audit/FIX_PLAN.md` on every `full`, `nightly` and `fix` run
 | Finding | Decision (the safest option that keeps existing users working) | What users or other systems will notice | How to reverse or choose differently |
 |---|---|---|---|
 
-**Pre-existing tests changed** (never deleted): `<test file::name>`: what changed (setup only, or an assertion) and why. "None" if none.
+**Pre-existing tests changed** (never deleted). Assertions: `<test file::name>`: old expectation → new expectation, and why (finding ID). Setup only (the test now supplies a token, a signature, a tenant): `<test file::name>`: what was added. "None" if none.
 **New files**: `<path>`: what it is (test, helper, migration). "None" if none.
 **Schema changes**: `<table.column>`: what was added, how it is applied (migration file or start-up statement) and how to undo it. "None" if none.
 
@@ -274,7 +294,7 @@ Checks to run on production logs for the critical/high items above, and what res
 Tests added, CI gate status, next scheduled audit.
 ~~~~
 
-Action **Type** is `closing` (the finding cannot be `fixed` until it is done) or `follow-up` (log checks, notifications, clean-up, live checks after a static test, rotation of secrets that were only reachable through a now-fixed hole; does not block `fixed`). The developer ticks `[x]` in the Done column; that tick is what `verify` reads.
+Action **Type** is `closing` (the finding cannot be `fixed` until it is done) or `follow-up` (log checks, notifications, clean-up, live checks after a static test, rotation of secrets that were only reachable through a now-fixed hole; does not block `fixed`). The developer ticks `[x]` in the Done column; that tick is what `verify` reads. An action is `closing` only while the weakness stays usable until it is done; when the code now fails closed and the action only switches a feature back on (set the MCP token, move a server to https), it is `follow-up` (findings-lifecycle.md, "What blocks `fixed`"). One action that closes several findings (one key rotation for three findings that expose the same key) is **one row** whose Finding cell lists every ID; each of those findings stays `fix_pending` until that row is ticked.
 
 Keep the plan short. Section 2 has exactly these six columns, one short phrase per cell, and its Finding cell links to the finding's section in the report. Never copy developer-brief text (fix steps, effort, "could break") into the plan: the report holds it once. Changed files go in `fix.files` in findings.json, not in the table. Other rules for the plan: order by risk, then by dependency (a central auth fix before the 14 routes that need it); group by root cause; every row names its proof; never write "consult a security expert" as a step: write the decision that is needed and the information the decider needs.
 
@@ -319,13 +339,16 @@ Apply to every fix. Fixes must not break functionality and must produce evidence
 3. **Minimal, framework-native fix**: bound parameters, ORM query API, auto-escaping templates, built-in CSRF, DTO/allow-list binding, policy objects, `execFile` argv. No hand-rolled sanitizers when the framework has one. Keep the diff small and scoped to the finding.
 4. **Preserve contracts**: same API shape and status codes for legitimate input. If legitimate-but-dangerous input must now be rejected, say so in the PR and offer a feature flag or deprecation path.
 5. **Run the full test suite** plus linters/type checks. All previously passing tests must still pass. Keep the run from dirtying the repo: `PYTHONDONTWRITEBYTECODE=1` for Python (plus `-p no:cacheprovider` with pytest), `--no-cache` or `--cache=false` style flags where the runner has them, coverage and snapshot writing off.
-6. **Re-scan and re-exploit**: re-run the relevant scanner rule and the original exploit test; both must be clean. No scanner installed: re-run the "Grep first" line of the reference that found the weakness, confirm the old hit is gone, and store that line (or the test id) in `fix.check`.
+6. **Re-scan and re-exploit**: re-run the relevant scanner rule and the original exploit test; both must be clean. No scanner installed: re-run the "Grep first" line of the reference that found the weakness, confirm the old hit is gone, and record `fix.check` by the rule in findings-lifecycle.md: a command that runs verbatim and exits 0 when the weakness is gone, preferably the command that runs the regression test.
 7. **Never weaken a control to make tests pass**: do not disable CSRF, loosen CORS, skip auth in tests globally, add broad `# nosec`/`nosemgrep`/allow-list entries, lower a scanner gate, or delete a failing test. When a previously passing test fails after a fix, decide which of two cases it is:
    - *It relied on the insecure path* (posted an unsigned webhook, logged in without a CSRF token): change the test's **setup** so it uses the secure path (sign the request), and keep its assertions.
    - *It shows a legitimate feature that went through the hole* (a redirect to the help centre, a client sending an extra field): keep the feature working through an allowlist or flag, and keep the test.
-   Never delete the test. List every changed pre-existing test with the reason in `FIX_PLAN.md` section 3a (and in the PR when there is one). Test-only speed settings (a lower password-hash cost in the test helper) are allowed when one test asserts the production value. A test for a finding you are leaving `open` may be added only as an expected failure or a skip whose reason names the finding ID; say so in `FIX_PLAN.md` section 5. That is not lowering a gate: the suite stays green and the gap stays visible.
+   - *A test asserts the insecure behaviour itself* (it expects the note inside the system message, or that a remote server can replace a built-in tool). It may fail after the fix, or still pass because the fix missed that path: search the existing tests for such assertions before you call a fix done. Change the **smallest assertion that conflicts**, keep what the test checks about the feature (the note still reaches the prompt, now in the data block), and never delete it.
+   Never delete the test. List every changed pre-existing test with the reason in `FIX_PLAN.md` section 3a, assertion changes as "old expectation → new expectation, why" and setup-only changes separately (and in the PR when there is one). Test-only speed settings (a lower password-hash cost in the test helper) are allowed when one test asserts the production value. A test for a finding you are leaving `open` may be added only as an expected failure or a skip whose reason names the finding ID; say so in `FIX_PLAN.md` section 5. That is not lowering a gate: the suite stays green and the gap stays visible.
 8. **Group by root cause**: one central fix (middleware, base class, query helper) beats 14 local patches. But never bundle unrelated fixes; reviewers must be able to approve each change.
 9. **Record evidence**: PR description includes finding ID, CWE/OWASP IDs, before/after test names, scan diff, and links back to the report. After merge, record PR URL, **independent reviewer** (not the author, not Claude), head SHA, merge SHA, and date in the report's Appendix D. Set the finding's `status` to `fixed` with `fix.commit`, `fix.pr` and `fix.test` (or `fix.verification`) once the test has passed and closing human actions are done; until then `fix_pending` (findings-lifecycle.md).
-10. **Secrets**: rotation/revocation comes first and is done by the user; code changes (moving to a secret manager) follow; history rewriting is last and optional. Never print the secret value: mask it by the SKILL.md rule (at most first 4 + last 4, never more than a quarter of the value, type and length only under 16 characters; a public prefix such as `whsec_` or `sk_live_` does not count as masking).
+10. **Secrets**: rotation/revocation comes first and is done by the user; code changes (moving to a secret manager) follow; history rewriting is last and optional. Never print the secret value: mask it by the SKILL.md rule (at most 4 leading and 4 trailing characters, never more than a quarter of the value in total (both ends together), a vendor prefix such as `ghp_` or `sk_live_` counts towards the leading 4, and values under 16 characters get type and length only). Regression tests and `fix.check` must not contain the secret or a recognisable part of it: compare SHA-256 hashes, or match the vendor's format.
 11. **Stop and ask** when a fix needs a design decision (new authorization model, breaking API change, data migration, key rotation) rather than guessing. Unattended, don't ask: record it as an `open` finding with the recommendation.
 12. **Schema changes without a migration framework**: only additive changes (a new nullable column or a new table), written so they can run twice without harm (`CREATE TABLE IF NOT EXISTS`; for a column, check that it is missing before `ALTER TABLE ... ADD COLUMN`), placed next to the app's existing schema set-up. Never drop or rewrite data. Record it under "Schema changes" in `FIX_PLAN.md` section 3a with how to undo it. Interactive runs ask first (it is a schema change); unattended runs leave the finding `open`.
+13. **Pins you cannot look up** (action commit SHAs, image digests, model revisions, with no network): never invent a commit SHA or digest, and never copy one from memory. If pinning is all the finding needs, leave it `open` with an expected-failure test naming the finding, and put the lookup command in `FIX_PLAN.md` section 3. If another part of the same finding was fixed in code (the container now runs as non-root, the digest is still missing), the finding is `fix_pending`: the passing test covers the fixed part, the expected-failure test covers the pin, and the lookup is a closing action for the developer.
+14. **Static policy tests without a parser**: parse the file when the standard toolchain can (JSON, TOML, HCL via the tool). When no parser is available without installing something (YAML with the Python standard library only), a line-based check is acceptable; keep it strict (ignore comment lines, fail when the key is missing) and say "line-based check, no YAML parser" in `fix.verification`.

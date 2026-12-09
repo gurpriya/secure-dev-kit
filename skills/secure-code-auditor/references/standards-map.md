@@ -323,6 +323,16 @@ Source: official OWASP ASVS 5.0.0 export, tag `v5.0.0`, https://raw.githubuserco
 | A09 Logging and Alerting Failures | A09 | — | LLM02 | 117, 532, 778, 223 | V16 | audit-methodology-and-reporting.md, compliance-map.md |
 | A10 Exceptional Conditions: fail-open, swallowed errors | (A04/A05) | API8 | — | 636, 755, 209, 476 (#13), 252 | V16 | lang-*.md |
 | LLM-specific: prompt injection, agency, RAG | — | — | all | 77, 94, 862, 200 | V8, V1 | llm-and-ai-apps.md |
+| A01 / A07: MCP server exposed, caller-claimed tenant or role (playbook §41) | A01, A07 | API1, API2 | LLM06/LLM03 | 306 (#21), 287, 639 (#24) | V6, V8 | llm-and-ai-apps.md §10 |
+| A03 / A08: MCP client trusts remote tools: shadowing, unpinned definitions, cleartext (§42) | A06, A08 | API10 | LLM03/LLM04, LLM01 | 829, 494, 345 | V12, V15 | llm-and-ai-apps.md §10 |
+| A01: agent memory or notes poisoning (§43) | A01 | API1 | LLM01, LLM04/LLM05 | 639 (#24), 1427 | V8 | llm-and-ai-apps.md §11 |
+| A01: agent hand-off raises privileges (§44) | A01 | API5 | LLM06/LLM03 | 269, 266 | V8 | llm-and-ai-apps.md §11 |
+| A01 / A06: human approval the model can forge or replay (§45) | A01, A04 | API5, API6 | LLM06/LLM03 | 862 (#4), 294, 345 | V2, V8 | llm-and-ai-apps.md §4 |
+| A01: RAG retrieval not tenant-filtered, untrusted ingestion (§46) | A01 | API1 | LLM08/LLM09, LLM04/LLM05, LLM01 | 639 (#24), 1427 | V8 | llm-and-ai-apps.md §5, §6 |
+| A05: model output rendering, image/link exfiltration (§47) | A03 | — | LLM05/LLM10, LLM02 | 79 (#1), 201 | V1, V3 | llm-and-ai-apps.md §2 |
+| A06 / A01: unattended or triggered agent with powerful tools (§48) | A04, A01 | API5, API6 | LLM06/LLM03, LLM01 | 250, 345, 306 (#21) | V2, V8 | llm-and-ai-apps.md §4, §11 |
+| A01: model-called tool without its own authorization or argument checks (§49) | A01 | API1, API5 | LLM06/LLM03 | 862 (#4), 639 (#24), 20 (#18) | V2, V8 | llm-and-ai-apps.md §4 |
+| A06: agent loop without step, time or cost limits (§50) | A04 | API4 | LLM10/LLM06 | 770 (#25), 400 | V2 | llm-and-ai-apps.md §8 |
 | Memory safety (C/C++/unsafe Rust) | — | — | — | 787 (#5), 416 (#7), 125 (#8), 120 (#11), 121 (#14), 122 (#16) | V15 | lang-rust-c-cpp.md (plus tooling.md for clang-tidy, sanitizers, clippy) |
 | A03 Software Supply Chain Failures: CI/CD pipeline (append CICD-SEC-1..10) | A08 | — | — | 1395, 829, 269 | V15 | supply-chain-and-cicd.md |
 

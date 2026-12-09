@@ -8,6 +8,8 @@ Note: `rg` prints the matching line, so values land in your context: read them, 
 rg -n --hidden -g '!.git' -e '\b(AKIA|ASIA)[A-Z0-9]{16}\b' -e '\bgh[pousr]_[A-Za-z0-9]{36}\b' -e 'github_pat_[A-Za-z0-9_]{82}' -e '\b(sk|rk)_live_[0-9A-Za-z]{24,}' -e '\bnpm_[A-Za-z0-9]{36}\b' -e 'xox[baprs]-[0-9A-Za-z-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' .
 rg -n --hidden -g '!.git' -i '(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqps?|mssql)://[^:\s/]+:[^@\s]+@' .   # creds in URLs
 rg -n --hidden -g '!.git' -i "(api[_-]?key|secret|token|passw(or)?d)\w*\s*[:=]\s*['\"][^'\"\s]{12,}['\"]" .   # generic assignments
+rg -n --hidden -g '!.git' -i '(key|token|secret|passw(or)?d)\w*\s*:\s*[\w.\[\]| ]+=\s*["\x27][^"\x27\s$]{8,}["\x27]' .   # typed defaults: `api_key: str = "..."`, dataclass and pydantic fields, TypeScript `secret: string = "..."`
+rg -n --hidden -g '!.git' -g '*.json' -g '*.json5' -g '*.toml' -i '"?\w*(key|token|secret|passw(or)?d|credential)\w*"?\s*[:=]\s*"[^"$\s]{12,}"' .   # JSON/TOML config keys (`"billing_gateway_key": "..."`); lockfile integrity hashes are noise
 rg -n -i "(secret|key|token|password)\w*\s*=\s*(process\.env|os\.environ\.get|os\.getenv)[^\n]*(\|\||,|\?\?)\s*['\"][^'\"]+['\"]" .   # env-with-fallback (§2)
 rg -n --hidden -g '!.git' '(NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC|EXPO_PUBLIC)_\w*(SECRET|PRIVATE|SERVICE_ROLE|_KEY|TOKEN|PASSWORD)' .   # shipped to browsers
 rg -n -i -g '*Dockerfile*' '^(ARG|ENV) .*(KEY|TOKEN|SECRET|PASS)' .
@@ -31,12 +33,13 @@ Labels: CWE-798 (hard-coded credentials), CWE-321 (hard-coded crypto key), CWE-3
 
 ```
 Finding: AWS access key in config/prod.yml:14 (commit a1b2c3d, 2024-03-02)
-Value: AKIA…Z (20 characters)   (masked: at most first 4 + last 4, never more than a quarter of the value; under 16 characters give type and length only; or a sha256 prefix)
+Value: AKIA…Z (20 characters)   (masked by the SKILL.md rule: at most 4 leading + 4 trailing characters, never more than a quarter of the value in total, a vendor prefix counts towards the leading 4, under 16 characters type and length only; or a sha256 prefix)
 Status: unverified (default) | verified-live (only if the user authorized live verification) | revoked
 ```
 - Do not paste secrets into external services (online decoders, JWT.io, paste sites) to "check" them.
 - Do not use a found credential to explore what it can access. **Live verification is off by default**: TruffleHog's verification (and similar "check if valid" features) sends the credential to the provider's API, which is itself a use of the credential and a disclosure to a third party. Run scanners with `--no-verification`; use verified mode only when the user explicitly authorizes it for this repo, otherwise leave validity checks to the owner.
 - Redact TruffleHog/Gitleaks output before quoting it (`gitleaks ... --redact`).
+- Tests and `fix.check` commands must not contain the secret or a recognisable part of it. To prove a committed value is gone or refused, compare SHA-256 hashes (`hashlib.sha256(value).hexdigest() in KNOWN_LEAKED_HASHES`) or match the vendor's format (`sk_live_[0-9A-Za-z]{24,}`).
 
 ## 1. Detection tooling
 
