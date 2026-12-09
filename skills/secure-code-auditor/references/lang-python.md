@@ -22,6 +22,11 @@ rg -n -t py -t html -e '\.raw\(\s*f?["\x27]' -e '\.extra\(' -e 'RawSQL\(' -e '\.
 # and names pasted after ORDER BY. The patterns above only see formatting inside the execute( call itself.
 rg -n -t py -e '\b(sql|query|stmt|q)\w*\s*\+?=\s*.*(%\s*\(|\.format\(|\bf["\x27])' -e 'ORDER BY\s*(\{|%s|["\x27]\s*\+)' \
   -e '(SELECT|UPDATE|DELETE|INSERT)\b[^\n]*["\x27]\s*%\s*[\(\w]' .
+# Multi-line calls: the SQL string on one line, the % / + / .format on the next (needs -U). A string followed by a comma
+# and a tuple is a bound parameter and does not match.
+rg -n -U -t py -e 'execute(many)?\((?:[^\n]*\n){0,3}?[^\n]*["\x27]\s*(%|\+)\s*[\(\w]' -e 'execute(many)?\((?:[^\n]*\n){0,3}?[^\n]*["\x27]\s*\.format\(' .   # looks up to 3 lines past execute(; check the hit belongs to that call
+# A hit on one query function means: read EVERY query function in that file. The flagged one is often the safe
+# neighbour, and the unsafe one builds its SQL in a shape no pattern catches.
 # Hand-written HTML: a render()/template helper that pastes values without html.escape (read each helper found)
 rg -n -t py -e 'def \w*(render|template|to_html|html_page)\w*\(' .
 

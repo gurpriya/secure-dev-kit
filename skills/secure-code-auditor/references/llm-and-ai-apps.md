@@ -19,9 +19,43 @@ rg -n '@mcp\.tool|server\.tool\(|registerTool\(' .                              
 rg -n --hidden -g '!.git' -g '*mcp*.json' -g 'claude_desktop_config.json' 'npx|uvx|"command"' .   # §10 unpinned MCP servers
 rg -n -i --hidden -g '!.git' -g '!*.md' -e 'mcp_?servers["\x27]?\s*[:=]|MultiServerMCPClient|StdioServerParameters|StdioClientTransport|StreamableHTTPClientTransport|SSEClientTransport|streamablehttp_client|sse_client\(|mcp-remote' -e 'auto_?approve|always_?allow|trust_?all_?tools|enableAllProjectMcpServers' .   # §10 MCP client wiring: which servers, pinned?, URL from user input?, tools auto-approved?
 rg -n -i -g '!*.md' -e 'FastMCP\(|McpServer\(|StreamableHTTPServerTransport|SSEServerTransport|streamable_http_app|sse_app\(|mcp\.run\(' -e 'enable_?dns_?rebinding_?protection|oauth-protected-resource|token_?verifier|mcp-session-id' .   # §10 MCP server entry points and transport security: bind address, Origin/DNS-rebinding checks, token audience validation
-rg -n -i -e 'chat/completions|/v1/messages|/generate|tool_calls|tool_use|function_call|"role"\s*:\s*"(system|tool)"|llm|gateway.*(prompt|completion)' -g '!*.md' .   # LLM calls without an SDK (raw HTTP gateways): treat the hits like SDK calls above
+rg -l -i -e 'chat/completions|/v1/messages|/api/generate|tool_calls|tool_use|function_call|gateway.*(prompt|completion)|def (complete|chat|call_model|call_llm)\b' -g '!*.md' .   # LLM calls without an SDK (raw HTTP gateways). File list only: open each file and treat it like the SDK calls above
 rg -n -i -e 'send_?email|sendMail|execute_?sql|run_?(shell|command)|http_?request|lookup_\w+|delete_\w+' -g '!*.md' . | rg -i 'tool|function|case|switch|name'   # tools the model can trigger: each needs allowlist + human approval for side effects
+# HAND-ROLLED AGENTS (no SDK or framework). These find the loop, the tool registry, the prompt builder and the
+# agent features that need reading; most agent flaws are missing checks, which no pattern shows. Then fill in the two tables below.
+rg -n -g '!*.md' -e '"role":\s*"system"|role=.system|\brole\b\s*[:=]\s*.(system|tool).' .   # every place text is given the system role: what is concatenated into it? (prompt-route table)
+rg -n -i -g '!*.md' -e 'TOOLS\s*=|TOOL_REGISTRY|register_tool|registry\.register|def (run|dispatch|call|execute)_tool|def tool_|@tool\b|tool_calls|replace\s*=\s*True|allow_override' .   # tool registry and dispatch: one row per tool in the tool-by-tool table; replace/override = shadowing (§10)
+rg -n -g '**/*tool*/**' -g '*tool*' -g '*agent*' -g '*mcp*' -g '*checkpoint*' -g '!*.md' -e 'eval\(|exec\(|pickle\.loads?\(|shell\s*=\s*True|os\.system\(|subprocess\.|\.execute\(|urlopen\(|requests\.(get|post)\(|open\(' .   # dangerous sinks inside tool, agent, MCP and checkpoint files
+rg -n -g '!*.md' -e 'while True|max_(steps|iterations|turns|tool_calls)|step_limit|budget' .   # §8 agent loops: is the limit on EVERY path (streaming, resume, hand-off)?
+rg -n -i -g '!*.md' -e 'hand_?off|delegat|sub_?agent|as_role|run_as|elevat|impersonat' .   # §11 hand-off: does the delegate keep the caller's role?
+rg -n -i -g '!*.md' -e 'save_note|remember|scratchpad|memory|long_term' .   # §11 memory: who owns a write, and which role does memory enter the prompt in?
+rg -n -i -g '!*.md' -e '\bconfirm(ed)?\b["\x27]?\s*[:=,)]|def \w*(approv|confirm)\w*\(|approval_?(code|token|id)|require_(confirm|approval)|human_in' .   # §4 approvals: can the model set the flag or reuse a code?
+rg -n -i -g '!*.md' -e 'jsonrpc|tools/list|tools/call|_meta\b|mcp_?servers' .   # §10 hand-written MCP server or client: auth, bind address, identity from _meta or arguments
+rg -n -i -g '!*.md' -e 'embedding|retriev|top_k|def (search|query)_(kb|docs|knowledge)\w*' .   # §5 custom retrieval: tenant filter inside the query?
+rg -n -i -g '!*.md' -e 'imaplib|inbound|def \w*(ingest|on_email|handle_email|handle_webhook)\w*\(|schedule\.every|crontab|apscheduler' .   # §11 unattended triggers: which role and tools does the run get?
+rg -n -i -g '!*.md' -e '_create_unverified_context|verify_tls|CERT_NONE|check_hostname\s*=\s*False' .   # TLS to the model or MCP server switched off
+rg -n -i -g '!*.md' -e '<img|img-src|markdown|\]\(https?:' .   # §2 where model output is rendered: image and link hosts restricted?
 ```
+
+## Two tables to fill in before tracing (mandatory when the app has tools or an agent loop)
+
+Greps find the files. These two tables find the flaws: in the trial that shaped this section, two thirds of the agent findings were visible only this way. Keep them short (one line per row), put them in the report's attack-surface section, and fill every cell from code you read, with `file:line`.
+
+**1. Tool by tool.** One row for every tool the model can call: built-in tools, tools of each agent profile, and tools loaded from MCP servers.
+
+| Tool | What it can change or reach | Whose identity it runs as | Where tenant/role is checked inside the tool | Arguments the model controls | Approval needed? | Reachable from untrusted content (email, KB, web, MCP)? |
+|---|---|---|---|---|---|---|
+| `issue_credit` | money: writes a credit | caller's session (`ctx`) | `billing.py:52` none | `account_id`, `amount`, `confirmed` | flag set by the model | yes: inbound-email agent has it |
+
+How to read it: a tool **with side effects** (writes, sends, pays, runs code, changes roles, calls out) that is **reachable from untrusted content without a human** in between is a finding (severity anchors: audit-methodology-and-reporting.md, "Agent and LLM findings"). An empty "where checked" cell is a finding (fix-playbooks-code.md §49). An identity argument (`tenant`, `user_id`, `role`) or an approval flag in "arguments the model controls" is a finding (§49, §45). "Runs as" a service or raised role is a finding (§44, §48).
+
+**2. Every route untrusted text takes into the prompt.** One row per source that ends up in a model call.
+
+| Source | Role it is placed in (system / user / tool) | Who can write it |
+|---|---|---|
+| saved notes | system (`prompts.py:36`) | the model, for any user |
+
+Sources to look for: user message, retrieved passages, uploaded files and email bodies or attachments, web pages and API responses, tool results, MCP tool descriptions and results, memory or notes, hand-off messages from other agents, ticket or record fields other users wrote, settings and secrets. Anything writable by someone other than the developer that sits in the **system** role is a finding (§1); a secret in any row is a finding (§3); a source another tenant can write is a finding (§5).
 
 **Core stance.** The model is an **untrusted user** with two properties. (1) Anyone whose text reaches its context (user, web page, email, document, tool output, image) can steer it. (2) Its output is attacker-influenced data. So: (a) model output is a **taint source** for every sink in the language sink catalogs; (b) authorization is never delegated to the model, and every tool call is authorized in code as the end user; (c) design assuming prompt injection succeeds, because no complete fix exists.
 
@@ -125,7 +159,7 @@ rg -n "log(ger)?\.\w+\(.*(prompt|messages|completion|response)\b|langsmith|LANGC
 - Minimize: specific tools with narrow, typed parameters (`get_order_status(order_id)`, not `execute_sql(q)`), and only the tools a workflow needs.
 - **Execute in the user's security context:** pass the authenticated principal into every tool. Authorize the object and action in the downstream system exactly as an API handler would (the BOLA/BFLA method in access-control-and-apis.md applies to tools). Use per-user OAuth tokens with minimal scopes, not shared keys.
 - Human-in-the-loop for irreversible, financial, external-communication or privilege-changing actions, enforced **in code outside the model**: the tool executor refuses a `HIGH_IMPACT` call unless it carries a confirmation token that the UI issued after showing the user the exact arguments; bind the token to a hash of (tool, args, user) and make it single-use, so the model (or injected text in its output) cannot forge "the user confirmed", and changed arguments need a new confirmation. Don't let the model render its own "Approve" button or markdown that looks like one. Unattended agents get no destructive tools at all.
-- Step, time and cost caps on agent loops. Rate limits per tool. Full audit log of tool calls (who, tool, args, result, approval).
+- Step, time and cost caps on agent loops, on every path that loops (streaming and resume included). Rate limits per tool. Full audit log of tool calls (who, tool, args, result, approval).
 - Egress allowlists for tools that make network calls. Sandbox file and shell tools (chroot or container, read-only mounts, no secrets in env).
 
 ## 5. RAG and vector store authorization (LLM08:2025 / LLM09:2026)
@@ -260,6 +294,27 @@ return httpx.get(f"{CRM}/contacts", headers={"authorization": f"Bearer {upstream
 
 ---
 
+## 11. Agent features of hand-written agents: memory, hand-off, approvals, unattended runs
+
+No framework means no defaults: each of these is a few lines of the app's own code. What to check, and the playbook with the fix and the offline test (a scripted fake model that emits the malicious tool call):
+
+| Feature | The flaw | Check in code | Fix |
+|---|---|---|---|
+| MCP server the app exposes | Runs open when no token is set; tenant or role read from `_meta` or arguments; bound to all interfaces | Token check fails closed? Identity from the token? Bind address? | fix-playbooks-code.md §41 |
+| MCP servers the app calls | A remote tool replaces a built-in; definitions change after approval; `http://`; profiles and schemas not applied to remote tools | Registration path for remote tools (`replace`, name clash), allowlist, pin, URL scheme | §42 |
+| Memory, notes | The model names the owner; shared scope writable by the agent; notes placed in the system message | Owner argument of the write tool; where notes join the prompt | §43 |
+| Hand-off, sub-agents | The delegate runs with its profile's role instead of the caller's | What role and tool set the callee's context gets | §44 |
+| Approvals | A `confirmed` argument; codes not bound to tool, arguments, requester or tenant; reusable or long-lived | Who can create an approval, and what is compared on use | §45 |
+| Retrieval and ingestion | No tenant filter in the query; inbound attachments go straight into the shared index | The retrieval function's filter; every writer to the index | §46 |
+| Rendering | Markdown images and links to any host | Renderer and the page's CSP | §47 |
+| Unattended runs (email, webhook, cron) | Staff role and full tool set, driven by an outsider's text; trigger not verified | Role and tool list passed to the run; signature check before the model call | §48 |
+| Every tool | Trusts model-supplied tenant, user or amount; no schema | The tool-by-tool table above | §49 |
+| Loop limits | Limit missing on the streaming or resume path | Every function that calls the model in a loop | §50 |
+
+**Labels.** Use the IDs from the standards table above: missing per-tool checks, raised roles, forgeable approvals, unattended agents and open MCP servers are Excessive Agency (LLM06:2025 / LLM03:2026) plus the access-control CWE (CWE-862, CWE-639, CWE-269, CWE-306); memory and ingestion poisoning are LLM01 with LLM04:2025 / LLM05:2026; cross-tenant retrieval is LLM08:2025 / LLM09:2026 with CWE-639; rendering is LLM05:2025 / LLM10:2026; remote tool trust is LLM03:2025 / LLM04:2026; limits are LLM10:2025 / LLM06:2026.
+
+---
+
 ## Checklist
 
 - [ ] All LLM response fields and retrieved chunks treated as taint sources and traced to sinks (HTML, SQL, shell, eval, URL fetch, file paths)
@@ -275,4 +330,6 @@ return httpx.get(f"{CRM}/contacts", headers={"authorization": f"Bearer {upstream
 - [ ] Training and feedback pipelines have provenance, review and eval gates
 - [ ] LLM-suggested dependencies never auto-installed (dependency controls in supply-chain-and-cicd.md §2)
 - [ ] MCP: servers and tools allowlisted and version-pinned, descriptions reviewed for changes, no token passthrough, tool handlers free of injection and traversal, local servers authenticated
+- [ ] Tool-by-tool table and prompt-route table filled in; no tool with side effects reachable from untrusted content without a human; no model-supplied tenant, user, role or approval flag
+- [ ] Hand-off keeps the caller's identity; memory writes are owned by the authenticated user and enter the prompt as data; approvals are bound, single-use and decided outside the model; unattended runs get a low role and a read-only tool set
 - [ ] Prompts, completions and tool calls logged with PII and secrets redacted and retention set; findings labeled with both LLM 2025 and 2026 IDs

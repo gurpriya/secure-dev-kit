@@ -73,6 +73,8 @@ Bump digests with Dependabot `package-ecosystem: docker` or Renovate; rebuild re
 
 docker-compose red flags: `privileged: true`, `network_mode: host`, `pid: host`, `/var/run/docker.sock` volume, `cap_add: [SYS_ADMIN]`, ports bound to `0.0.0.0` for databases, literal secrets in `environment:`.
 
+**Fix for a mounted `/var/run/docker.sock`** (compose or `docker run -v`): whoever controls that container controls the host (it can start a privileged container that mounts `/`), so read-only mounting (`:ro`) does not help. Remove the mount. If the service really has to manage containers, put a socket proxy in between that allows only the API calls needed (for example `tecnativa/docker-socket-proxy` with `CONTAINERS=1` and `POST=0`; *verify* the image and options), on a network only that service can reach; or move the job to the orchestrator or CI. Static test: no service in the compose file has a volume containing `docker.sock`. The developer's follow-up: `docker inspect <container>` shows no such mount after redeploy.
+
 ## 3. Kubernetes
 
 ### 3.1 Pod Security Standards (field-level)

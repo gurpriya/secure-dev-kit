@@ -11,6 +11,7 @@ rg -n -e "Access-Control-Allow-Origin['\"],\s*[a-zA-Z_]\w*\s*\)" -e "Access-Cont
 rg -n 'redirect\(.*(req\.|request\.|params)|window\.location *= *.*(params|search|hash)' .                     # §7
 rg -n -i -e '\b(next|target|dest|return_?to|redirect_?(to|url)?|goto|continue)\w*\s*=\s*.*(req|request|query|args|params|searchParams)\b' -e 'redirect\(\s*\w+\s*[,)]' .   # §7 target read into a variable first, then redirected
 rg -n -i -e '(send_header|add_header|setHeader|set_header|writeHead|header)\(\s*["\x27](Location|Set-Cookie|Content-Disposition|Content-Type|Content-Security-Policy)' -e '["\x27](Location|Set-Cookie|Content-Disposition)["\x27]\s*[,:\]]' -e 'Content-Disposition["\x27]?\s*[,:]\s*["\x27]?inline' .   # §2, §5, §7, §10 hand-written response headers: no framework sets cookie flags, nosniff or attachment for you
+rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|settings)' -e '(secure|httponly)\s*["\x27]?\s*(if|\?|&&)\s' -e '\b(if|unless)\b[^\n]{0,80}(env|debug|prod)[^\n]{0,80}(secure|httponly)' .   # §5 cookie flag set only when an environment/debug/config value says so (authn-sessions-tokens.md §8)
 rg -n "addEventListener\(['\"]message|postMessage\(.*['\"]\*['\"]" .                                         # §8
 rg -n 'sendFile\(|send_file\(|res\.download\(|os\.path\.join\(.*request|filepath\.Join\(.*r\.|extractall\(|ZipInputStream|AdmZip|unzipper' .   # §10
 rg -n '_\.(merge|defaultsDeep|set)\(|[$]\.extend\( *true|deepmerge|deep-extend|Object\.assign\(\w+, *req\.' .  # §14a
@@ -142,6 +143,8 @@ app.use(cors({ origin: (o, cb) => cb(null, !!o && ALLOWED.has(o)), credentials: 
 | Remove | `X-Powered-By`, `X-AspNet-Version`, `X-AspNetMvc-Version`; make `Server` non-informative |
 
 Indicators: no Helmet or equivalent middleware (`helmet()`, Django `SecurityMiddleware` + `SECURE_*` settings, Spring `headers()`), `app.disable('x-powered-by')` missing, HSTS on HTTP responses only, or headers set only on some routes.
+
+**Cookies and headers that depend on the environment.** Cookie flags (`Secure`, `HttpOnly`, `SameSite`), HSTS or CSP that are added only when an environment, debug or config value says "production" are a finding unless the default is secure: the flag is on unless explicitly disabled for local development. Check what the response looks like with the variable unset. Fix verification: a test with the variable unset (and with an unexpected value) asserts the flags on `Set-Cookie`. Detail: authn-sessions-tokens.md §8.
 
 ## 6. Clickjacking (CWE-1021)
 

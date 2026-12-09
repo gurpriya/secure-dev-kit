@@ -205,7 +205,7 @@ uses: tj-actions/changed-files@v45        # VULNERABLE: tag was repointed in Mar
 uses: some/action@main                    # VULNERABLE: branch
 uses: tj-actions/changed-files@<40-char-sha>  # v46.0.1  SECURE: SHA from the upstream repo (not a fork), comment the version
 ```
-Bump with Dependabot (`package-ecosystem: github-actions`) or Renovate `helpers:pinGitHubActionDigests`. Dependabot *alerts* do not cover SHA-pinned actions; version updates do. GitHub docs mention a workflow dependency lockfile as stronger than SHA pinning (name, syntax, GA status: **verify**). Also pin `container:`/`services:` images and `docker://` actions by `@sha256:`.
+Bump with Dependabot (`package-ecosystem: github-actions`) or Renovate `helpers:pinGitHubActionDigests`. Dependabot *alerts* do not cover SHA-pinned actions; version updates do. GitHub docs mention a workflow dependency lockfile as stronger than SHA pinning (name, syntax, GA status: **verify**). Also pin `container:`/`services:` images and `docker://` actions by `@sha256:`. Never invent a commit SHA or digest or write one from memory: look it up from the upstream repo or registry. With no network, leave the finding `open` with an expected-failure test naming the finding and hand the developer the lookup command (audit-methodology-and-reporting.md, safe-fix protocol 13).
 
 ### 7.5 Token permissions (CICD-SEC-5)
 - **Attack:** no `permissions:` block inherits the repo/org default, which on older orgs is read/write-all; any injected step can push code, create releases, or approve PRs.
