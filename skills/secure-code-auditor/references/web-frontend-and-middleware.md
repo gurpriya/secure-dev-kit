@@ -7,6 +7,8 @@
 rg -n '\.innerHTML *=|\.outerHTML *=|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|v-html|bypassSecurityTrust|\{@html|\|safe\b|mark_safe|html_safe|Html\.Raw|th:utext|template\.HTML\(|render_template_string\(|\{!! ' .   # §1
 rg -n 'DOMPurify\.sanitize\(.*(ADD_TAGS|ADD_ATTR|ALLOW_UNKNOWN_PROTOCOLS|ALLOWED_URI_REGEXP)' .                 # §1 widened sanitizer
 rg -n 'csrf_exempt|csrf\(\)\.disable|csrf: *false|verify_authenticity_token|IgnoreAntiforgeryToken' .        # §3
+rg -n -i -e 'text/plain|x-www-form-urlencoded|type:\s*["\x27]\*/\*|get_json\(\s*force|x-http-method(-override)?|methodOverride|["\x27]_method["\x27]' -g '!*.md' -g '!*lock*' .   # §3 JSON APIs that also parse form or text bodies, or let a header or field change the method: reachable by a cross-site form
+rg -n -i -e 'Cache-Control|s-maxage|stale-while-revalidate|proxy_cache|CacheControl|cache_page|@Cacheable|ResponseCache|expires_in|cdn-cache-control|surrogate-control' -g '!*.md' -g '!*lock*' .   # §12 where cache headers and cache rules are set: do authenticated responses say no-store or private?
 rg -n -e "Access-Control-Allow-Origin['\"],\s*[a-zA-Z_]\w*\s*\)" -e "Access-Control-Allow-Credentials['\"],\s*['\"]?true" -e 'origin: *(true|\*)|CORS_ALLOW_ALL_ORIGINS|AllowAnyOrigin|endsWith\(.*origin' .   # §4
 rg -n 'redirect\(.*(req\.|request\.|params)|window\.location *= *.*(params|search|hash)' .                     # §7
 rg -n -i -e '\b(next|target|dest|return_?to|redirect_?(to|url)?|goto|continue)\w*\s*=\s*.*(req|request|query|args|params|searchParams)\b' -e 'redirect\(\s*\w+\s*[,)]' .   # §7 target read into a variable first, then redirected
@@ -108,6 +110,15 @@ rg -n "csrf_exempt|@csrf\.exempt|csrf\(\)\.disable|csrf\(csrf *-> *csrf\.disable
 3. `SameSite=Lax/Strict` is defence in depth only, because sibling subdomains are same-site.
 4. Never change state on GET. Use a pre-session token for login forms, then rotate the session after login.
 `csrf.disable()` is acceptable only for APIs that use no ambient credentials (no cookies, bearer header only). Verify that before dismissing.
+
+**Cookie-authenticated JSON APIs.** "It only accepts JSON, and a form cannot send JSON" is true only if the server enforces it. Check each of these:
+- The handler parses the body whatever the `Content-Type` says (`get_json(force=True)`, a JSON parser registered for `*/*`, `JSON.parse` on a text body). A cross-site form with `enctype="text/plain"` and a field named `{"amount":100,"x":"` with value `"}` produces a valid JSON body, with cookies and no preflight.
+- The framework binds form fields and JSON to the same handler or DTO, so a plain form post works.
+- A method-override header or `_method` field turns an allowed POST or GET into PUT or DELETE (access-control-and-apis.md §15).
+- State-changing GET routes, including GraphQL queries over GET (access-control-and-apis.md §11).
+- CORS reflects the origin with credentials (§4), so the preflight for a real JSON request succeeds anyway.
+- `SameSite=None` on the session cookie, or reliance on the browser default.
+Require `Content-Type: application/json` exactly (415 otherwise) and still apply the Fetch Metadata or token check above. A required custom header (`X-Requested-With`) forces a preflight but only helps while CORS stays strict.
 
 ## 4. CORS misconfiguration (CWE-942)
 
@@ -235,11 +246,15 @@ Better still, map IDs to files and never accept paths. Go 1.24+ has `os.Root` fo
 
 **Fix.** Use **HTTP/2 end-to-end** to the origin (no downgrade). If you must downgrade, reject CR/LF in headers, colons in header names and spaces in methods. The front end normalizes ambiguous requests; the back end rejects ambiguity (both CL and TE, duplicate CL, malformed chunking) and closes the connection. Never assume a request has no body. Close connections on server errors. Keep proxy and server versions patched. Mostly infrastructure: report it with a "verify with deployment config" note when only code is available.
 
+**Hop-by-hop header trust at gateways.** A client can list any header name in `Connection:` (`Connection: close, X-Forwarded-For`, `Connection: X-Authenticated-User`); a compliant proxy then deletes that header before forwarding. If the back end treats a missing header as "trusted internal caller", or the header carried the identity or client address the gateway added, the client has removed a security control. Back ends must fail closed when an expected gateway header is absent, and gateways should refuse `Connection` values that name headers they rely on. More on gateway and service trust: access-control-and-apis.md §14.
+
 ## 12. Cache poisoning and web cache deception
 
 **Deception exploit.** The victim is lured to `/account/profile/x.css` (or `/account;x.css` in Spring, `%23`, `%3f`, `..%2f` normalization). The cache keys on the static extension and stores the victim's private page, and the attacker then fetches it. **Poisoning exploit:** an unkeyed input (`X-Forwarded-Host`, `X-Forwarded-Scheme`, `X-Original-URL`, query params excluded from the key, a fat GET body) changes the response, and the poisoned version is cached for everyone (XSS, redirects, DoS).
 
 **Fix.** Send `Cache-Control: no-store, private` on every dynamic or authenticated response. Make sure CDN rules don't override origin headers. Enable the Content-Type vs extension check where the CDN offers it. Keep path parsing consistent between cache and origin. Don't reflect unkeyed headers. Strict routing: no wildcard path suffixes on sensitive routes. Indicators: catch-all routes (`/account/**`), `X-Forwarded-Host` used in URLs, missing cache headers on authenticated responses.
+
+**APIs.** JSON APIs are cached too: a CDN rule such as "cache `/api/*` for 60 s", a framework cache decorator on a handler whose output depends on the caller, or a shared cache that ignores the `Authorization` header in its key will serve one user's response to the next. For every row in the API inventory table (access-control-and-apis.md §1a) that needs authentication, the response must carry `Cache-Control: no-store` (or `private`), and any server-side cache key must include the user or tenant. Proof: request the same URL as user A and then as user B through the cache; B never gets A's body. Fix: playbook §59, recipe 20.
 
 ## 13. Host header attacks
 
@@ -351,6 +366,7 @@ rg -n 'console\.log\(req\.(body|headers)|logger\.\w+\(.*request\.(headers|body|d
 - [ ] CSV/XLSX exports neutralize cells starting with `=`, `+`, `-`, `@`, tab, CR
 - [ ] File paths canonicalized and prefix-checked, or replaced by ID mapping
 - [ ] Proxy chain uses HTTP/2 end-to-end or rejects ambiguous CL/TE; dynamic responses `no-store, private`; unkeyed headers not reflected
+- [ ] Cookie-authenticated JSON APIs refuse non-JSON content types and method overrides; back ends fail closed when a gateway header is missing; authenticated API responses are `no-store`/`private` and never keyed without the user
 - [ ] Host header allowlisted; absolute URLs built from config
 - [ ] Money and limit flows atomic (conditional UPDATE, unique constraints, row locks), idempotency keys on payment and order APIs, server-side prices and state machine
 - [ ] Crypto: AEAD with unique nonces, CSPRNG for tokens, constant-time compares, TLS verification on, TLS 1.2+

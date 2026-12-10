@@ -104,6 +104,57 @@ The ranking draws on 2.8M+ applications. 589 CWEs were analysed and 248 map into
 
 BOLA, BOPLA and BFLA are the highest-yield checks and mostly invisible to SAST. They need route→data-access→ownership reasoning (see access-control-and-apis.md).
 
+### 2.1 Each API Top 10 item → where this skill detects, fixes, builds and proves it
+
+Short names: **AC** = access-control-and-apis.md, **AUTHN** = authn-sessions-tokens.md, **WEB** = web-frontend-and-middleware.md, **PB** = fix-playbooks-code.md, **PLAT** = fix-playbooks-platform.md, **R** = recipe number in secure-feature-recipes.md. The CWE column lists only numbers this skill is sure of; "verify" means check cwe.mitre.org before citing. Start every API audit with the inventory table in AC §1a: an endpoint without a row has not been reviewed.
+
+| ID | Detect (sections + their "Grep first" lines) | Fix playbook | Build recipe | Test that proves the fix | CWE |
+|---|---|---|---|---|---|
+| API1 BOLA | AC §1, §1a, §2, §3, §5a; GraphQL `node` AC §11; gRPC AC §12; sockets AC §13 | PB §13 (also §39, §60, §61) | R1, R2, R24, R31 | User A requests B's object on every verb, nested, bulk and `include` path, and every API version → 404/403 | 639, 862, 863 |
+| API2 Broken Authentication | AUTHN §4, §6 (JWT), §7 (OAuth/OIDC), §9–§9c (API keys, mTLS, signing, cookie vs token); AC §14 | PB §17, §18, §20, §23, §51, §52, §62 | R4, R6, R8, R9, R33, R34 | Forged, expired, wrong-audience or wrong-type token → 401; N+1th guess → 429; replayed code, refresh token or signed request → refused | 287, 306, 307, 347 |
+| API3 BOPLA (mass assignment + data exposure) | AC §4, §11 (field-level), §12 (field masks), §15 (typed input, schema) | PB §15, §16 | R1, R12, R24 | Body with `role`/`tenantId` → ignored or 400; response has no field outside the DTO; hidden field not sortable or filterable | 915, 213 |
+| API4 Unrestricted Resource Consumption | AC §6, §11, §12, §13, §19 | PB §23, §31, §39, §50, §53 | R12, R18, R24, R26 | Over-limit page, body, bulk, depth, alias count or message size → rejected before the work; spoofed `X-Forwarded-For` still limited | 770, 400, 799 |
+| API5 BFLA | AC §5 (incl. verb tricks), §14, §15 (method override) | PB §14, §57, §58, §60 | R1, R10, R31, R32 | Wrong role on every admin operation → 403, for every verb, version and entry path (gateway, direct, gRPC) | 285, 862 |
+| API6 Sensitive Business Flows | AC §7; WEB §14 | PB §32, §33, §54 | R17, R18 | Step called out of order → refused; coupon twice in parallel → one success; existing vs unknown account → identical response | 841, 799, 837 |
+| API7 SSRF | AC §8, §16 (outbound webhooks), §18 (WS-Addressing) | PB §12 | R15 | Internal, encoded and redirecting URLs, and a name that re-resolves to a private address → refused | 918 |
+| API8 Security Misconfiguration | WEB §3 (CSRF on JSON APIs), §4 (CORS), §5 (headers, HSTS), §11–§13, §16; AC §14, §15, §18 | PB §6, §9, §10, §28, §35, §58, §59; PLAT §4, §21, §24 | R20, R21, R23, R32 | Cross-origin request with credentials → no CORS grant; non-JSON body → 415; error → generic; authenticated response → `no-store` | 942, 352, 209, 611, 444, 524 |
+| API9 Improper Inventory Management | AC §1a (inventory table), §9 | PB §55; PLAT §20, §24 | R32 | Every mounted version passes the same authz tests; a route missing from the spec fails CI; docs and debug URLs → 404 in production config | 1059 (verify) |
+| API10 Unsafe Consumption of APIs | AC §10, §16 (inbound webhooks) | PB §56, §26, §34 | R15, R16 | Fake upstream sends wrong types, script text, a redirect to an internal host, an endless body → each handled safely | 20, 345, 295 |
+
+### 2.2 API attack classes beyond the Top 10 names → section, playbook, recipe
+
+| Class | Detect | Fix playbook | Recipe |
+|---|---|---|---|
+| IDOR via nested, bulk/batch, include/expand/fields/sort, second lookup paths; UUID vs sequential IDs | AC §2 | PB §13 | R1, R12 |
+| Verb tampering, HEAD/OPTIONS, method-override headers | AC §5, §15 | PB §14, §58 | R1 |
+| Content-type confusion (JSON vs form vs XML), duplicate parameters and JSON keys, type juggling, NoSQL operators | AC §15; WEB §14a | PB §58, §2, §6 | R1 |
+| Schema validation missing (request and response) | AC §15, §4 | PB §15, §16, §58 | R1, R32 |
+| Pagination and size caps, time limits | AC §6 | PB §53 | R12 |
+| Rate-limit bypass (forwarded-IP spoofing, wrong key, path variants, aliases) | AC §6 | PB §23 | R18 |
+| Race conditions, limit overrun, double spend | WEB §14 | PB §32 | R17 |
+| Idempotency keys, replay, HMAC request signing | AC §17; AUTHN §9b | PB §62 | R33 |
+| Price/quantity tampering, step skipping, coupon stacking, enumeration, scraping | AC §7 | PB §33, §54 | R17, R18 |
+| Cache headers on authenticated responses, web cache deception and poisoning | WEB §12 | PB §59 | R20 |
+| CORS (reflected, `null`, regex mistakes, credentials) | WEB §4 | PB §10 | R23 |
+| CSRF on cookie-authenticated JSON APIs | WEB §3 | PB §9 | R1, R23 |
+| Open redirect; Host header | WEB §7, §13 | PB §11, §35 | R8 |
+| Request smuggling, hop-by-hop header trust | WEB §11 | PB §57 (mostly infrastructure) | R32 |
+| Gateway-only auth, identity headers, path-normalisation mismatch, internal/admin APIs | AC §14 | PB §57; PLAT §20 | R32 |
+| Old versions, shadow and zombie APIs, documentation drift, exposed Swagger/GraphiQL, debug endpoints | AC §1a, §9 | PB §55; PLAT §24 | R32 |
+| JWT (alg none, RS/HS confusion, `kid`/`jku`/`x5u`/`jwk`, missing claims, weak secret, in URL, no revocation) | AUTHN §6 | PB §18 | R4 |
+| OAuth 2.0 / OIDC (redirect URI, state/PKCE, implicit, Referer leak, scopes, mix-up, refresh reuse, public-client secret, device code) | AUTHN §7 | PB §51 | R8, R34 |
+| API keys (query string, unhashed, compare, scope/rotation/expiry, leaks) | AUTHN §9 | PB §52 | R9 |
+| mTLS and service-to-service trust; cookie vs token confusion | AUTHN §9a, §9c | PB §17, §57 | R9, R32 |
+| GraphQL (introspection, depth/cost/alias/batch, field authz, `node`, mutations, CSRF, subscriptions, errors, persisted queries, federation, injection, uploads) | AC §11 | PB §39 | R24 |
+| gRPC (reflection, per-method authz, plaintext, size limits, metadata trust, transcoding) | AC §12 | PB §60 | R31 |
+| WebSocket and SSE (origin, handshake-only auth, per-message authz, limits, token in URL) | AC §13 | PB §61 | R25 |
+| Webhooks inbound (signature, replay, raw body) and outbound (SSRF, secrets, redirects, rebinding) | AC §16 | PB §34, §12 | R16, R15 |
+| SOAP/XML (XXE, SOAPAction spoofing, WS-Security signature wrapping) | AC §18 | PB §6 | — |
+| Tenant isolation; file upload/download; export endpoints | AC §3, §5a; WEB §10 | PB §13, §29, §4, §36 | R2, R11, R13 |
+| Verbose errors; tokens and PII in logs; TLS/HSTS; default credentials | WEB §16, §5 | PB §27, §28; PLAT §4, §21 | R21, R28 |
+| Mobile-only APIs relying on client checks; certificate pinning assumptions | mobile-apps.md §3, §11; AC §9 | PB §14, §33 | R27 |
+| LLM and agent endpoints (cost-based DoS, tool-call APIs) | AC §19; llm-and-ai-apps.md §4, §8 | PB §49, §50 | R26 |
+
 ---
 
 ## 3. OWASP Top 10 for LLM Applications: 2025 and 2026
@@ -317,6 +368,8 @@ Source: official OWASP ASVS 5.0.0 export, tag `v5.0.0`, https://raw.githubuserco
 | A05 Injection: XSS and DOM sinks | A03 | — | LLM05/LLM10 | 79 (#1) | V1, V3 | web-frontend-and-middleware.md, lang-*.md |
 | A06 Insecure Design: business logic, races, limits | A04 | API4, API6 | LLM10/LLM06 | 841, 362, 770 (#25), 602 | V2, V4 | access-control-and-apis.md |
 | A07 Authentication Failures | A07 | API2 | — | 306 (#21), 287, 307, 384, 613, 347 | V6, V7, V9, V10 | authn-sessions-tokens.md |
+| A07 / A01: OAuth flows, API keys, signed requests, gateway-only auth (playbooks §51, §52, §57, §62) | A07, A01 | API2, API5 | — | 287, 306 (#21), 352 (#3), 522, 294, 290 | V6, V9, V10 | authn-sessions-tokens.md §7, §9–§9c; access-control-and-apis.md §14, §17 |
+| A02 / A06: API surface: old versions, parsing gaps, cached private responses, gRPC and socket defaults (§55, §58–§61) | A05, A04 | API8, API9, API4 | — | 436, 524, 1385, 770 (#25) | V4, V13 | access-control-and-apis.md §9, §12–§15; web-frontend-and-middleware.md §12 |
 | A08 Integrity: deserialization | A08 | — | LLM03/LLM04 | 502 (#15) | V1, V15 | lang-*.md |
 | A08 Integrity: mass assignment | A08 | API3 | — | 915 | V8, V15 | access-control-and-apis.md |
 | A08 Integrity: SRI, unsigned artifacts | A08 | — | — | 829, 494, 353 | V3, V15 | web-frontend-and-middleware.md, supply-chain-and-cicd.md |

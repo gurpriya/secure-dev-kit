@@ -158,6 +158,12 @@ var ok = await _authz.AuthorizeAsync(User, inv, "InvoiceOwner"); if (!ok.Succeed
 | Cookies | Auth cookie `HttpOnly`, `SameSite=Lax` | `CookieSecurePolicy.None`, `SameSite=None` without need |
 | Data Protection | Keys auto-managed | Keys stored unencrypted on shared disk, or shared/committed |
 | Process | `UseShellExecute = false` on .NET Core | Setting it true, or invoking `cmd.exe /c` / `sh -c` |
+| Minimal APIs and `[AllowAnonymous]` | An endpoint is public unless told otherwise | `MapGet`/`MapPost` without `.RequireAuthorization()` and no `FallbackPolicy`; `.AllowAnonymous()` on a route group; `[AllowAnonymous]` always wins, so on a controller it cancels `[Authorize]` on its actions; binding the request straight to an EF entity (over-posting): use a DTO |
+| Formatters and method override | JSON in, JSON out | `AddXmlSerializerFormatters()` / `AddXmlDataContractSerializerFormatters()` make actions accept XML; no `[Consumes("application/json")]`; one action taking both `[FromForm]` and JSON; `UseHttpMethodOverride()` (a header or form field changes the verb) |
+| Swagger / OpenAPI, gRPC | Templates map Swagger only inside `IsDevelopment()`; gRPC services need `[Authorize]` like controllers | `UseSwagger()` / `UseSwaggerUI()` / `MapOpenApi()` outside the environment check; `MapGrpcReflectionService()` unconditional; gRPC services or methods without `[Authorize]`; `MaxReceiveMessageSize = null` |
+| Forwarded headers, rate limiting | `UseForwardedHeaders` trusts loopback proxies only; no rate limiter until registered | Clearing `KnownProxies`/`KnownNetworks` or `ForwardLimit = null` (any client sets `X-Forwarded-For`); rate-limit partition on the forwarded address; `AddRateLimiter` without `UseRateLimiter()` or without `RequireRateLimiting` on the endpoints |
+| SignalR | Hubs are public unless `[Authorize]`; browsers send the bearer token as `?access_token=` | Hub or hub methods without `[Authorize]`; group names taken from the client without a membership check; CORS `SetIsOriginAllowed(_ => true)` with credentials; query-string tokens written to request logs |
+| Hot Chocolate (GraphQL) | Introspection on; depth and cost limits depend on the version (verify) | No `AddAuthorization()` + `[Authorize]` on types and fields; no `AddMaxExecutionDepthRule(...)`; introspection allowed in production (verify the option for the installed version); the built-in IDE served in production |
 
 ## Tools
 

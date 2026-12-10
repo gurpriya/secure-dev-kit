@@ -182,6 +182,12 @@ interface Payment {}
 | JDK serialization | No filter | Must set `jdk.serialFilter` or per-stream `ObjectInputFilter` |
 | JAXP | XXE-capable defaults in many factories | Must set features per factory (see above) |
 | Kotlin | Null-safety; same JVM sinks | `!!`, Java interop, `Runtime.exec` the same |
+| Spring MVC request mapping | `@RequestMapping` without `method` matches every HTTP verb; HEAD is answered by the GET handler | A security rule that names one method (`requestMatchers(HttpMethod.GET, ...)`) while the handler accepts all; `HiddenHttpMethodFilter` enabled (`spring.mvc.hiddenmethod.filter.enabled=true`; off by default in recent Boot, verify) so `_method` turns a POST into DELETE |
+| Spring path handling | `StrictHttpFirewall` rejects `;`, encoded slashes, `//` and similar | `setAllowSemicolon(true)`, `setAllowUrlEncodedSlash(true)`, a `DefaultHttpFirewall` bean; security rules as path strings that differ from what MVC matches (trailing slash, suffix); a gateway in front that decides on the raw path (`/public/..;/admin`) while Tomcat drops the `;` part |
+| Jackson request binding | Spring Boot disables `FAIL_ON_UNKNOWN_PROPERTIES`, so extra JSON fields are ignored silently; XML bodies are accepted once `jackson-dataformat-xml` is on the classpath | `@RequestBody` bound to a JPA entity (mass assignment); no `consumes = "application/json"`; default typing / `@JsonTypeInfo(use = Id.CLASS)` (deserialization) |
+| Spring Data REST | Every repository becomes a CRUD API | `spring-boot-starter-data-rest` present without `@RepositoryRestResource(exported = false)` or a restrictive detection strategy; no method security on repository methods |
+| Spring for GraphQL / graphql-java / DGS | Introspection on; no depth or complexity limit | No `MaxQueryDepthInstrumentation` / `MaxQueryComplexityInstrumentation`; introspection and GraphiQL left on in production (`spring.graphql.schema.introspection.enabled`, `spring.graphql.graphiql.enabled`; verify property names); nested field resolvers without checks |
+| grpc-java | No auth; plaintext when asked | `usePlaintext()` off loopback; server built without a `ServerInterceptor` that denies unlisted methods; `ProtoReflectionService` added in production; identity read from `Metadata` headers; `maxInboundMessageSize` raised without need |
 
 ## Tools
 

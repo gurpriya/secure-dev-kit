@@ -152,6 +152,12 @@ out, status = Open3.capture2("git", "log", "--end-of-options", params[:branch])
 | YAML | Psych 4 (Ruby 3.1+) `YAML.load` safe | `YAML.unsafe_load`, `permitted_classes` with Object-like classes |
 | Errors | `consider_all_requests_local = false` in prod | Setting true in production |
 | Authz | None built in | Missing Pundit `authorize`/`verify_authorized`, CanCanCan `load_and_authorize_resource`; `before_action ... only:` instead of `except:` |
+| Method override | `Rack::MethodOverride` is in the default Rails stack: a POST with `_method` or `X-HTTP-Method-Override` runs as PUT/PATCH/DELETE (API-only apps: verify whether it is loaded) | Gateway or WAF rules that authorize by HTTP method; delete the middleware where no HTML form needs it |
+| Parameter types | `params[:x]` can be a String, Array or Hash, chosen by the client | `Model.where(id: params[:id])` with an array becomes `IN (...)`; `find_by(token: params[:token])` with `nil` or an array; `params.to_unsafe_h`; hashes with operators passed to Mongoid |
+| JSON rendering | `render json: record` serializes every attribute | `as_json`/`to_json` without `only:`; Jbuilder `json.extract!` over all attributes; `include:` of associations chosen by a request parameter. Use an explicit serializer |
+| Client IP and throttling | `request.remote_ip` honours `X-Forwarded-For` only through trusted proxies | Limits keyed on the raw header; `config.action_dispatch.trusted_proxies` set too wide; Rack::Attack or `rate_limit` keyed on IP only for login and OTP |
+| Action Cable | Origin check on outside development | `disable_request_forgery_protection = true`; broad regex in `allowed_request_origins`; `stream_from "x_#{params[:id]}"` without checking the record belongs to `current_user` |
+| graphql-ruby | No `max_depth`, no `max_complexity`, introspection on | Schema without `max_depth` / `max_complexity` / `default_max_page_size`; no `disable_introspection_entry_points` on a private API; types and fields without `authorized?` or a Pundit integration; unlimited multiplex (batched) queries |
 
 ## Tools
 

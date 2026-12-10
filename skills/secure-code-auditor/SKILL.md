@@ -110,7 +110,7 @@ Load only what the codebase needs:
 | Scoping, severity, finding template, report, SARIF, safe-fix protocol | `references/audit-methodology-and-reporting.md` |
 | findings.json, re-audits, unfixable issues, risk acceptance | `references/findings-lifecycle.md` (always at phase 9) |
 
-The two fix-playbook files and the feature-recipes file are large and indexed on purpose. Never load one whole: read its intro and index (everything above the first `### 1.` heading, about 70 lines), then only the numbered sections you need (`rg -n '^### ' references/fix-playbooks-code.md` lists them with line numbers). A section is 2–4 KB, so read in this order: the **Root-cause fix**, **Fixes that look right but aren't** and **Prove it** bullets first (plus **Ask first** where present); the rest of the section only for critical/high findings or when the fix is not local (stored data, sessions, other clients, a schema, anything outside the repo).
+The two fix-playbook files and the feature-recipes file are large and indexed on purpose. Never load one whole: read its intro and index (everything above the first `### 1.` heading, 40–90 lines), then only the numbered sections you need (`rg -n '^### ' references/fix-playbooks-code.md` lists them with line numbers). A section is 2–4 KB, so read in this order: the **Root-cause fix**, **Fixes that look right but aren't** and **Prove it** bullets first (plus **Ask first** where present); the rest of the section only for critical/high findings or when the fix is not local (stored data, sessions, other clients, a schema, anything outside the repo).
 
 In `full`, don't open playbook sections for the briefs: take effort and "needs a human?" from the playbooks' index tables and the fix steps from the topic reference you already loaded. The exception is leaked-secret and CI findings, where the human steps must be exact: load those sections.
 
@@ -122,6 +122,7 @@ For each candidate sink, trace back to a source (request params/body/headers/coo
 
 ### Phase 7 — Hunt for MISSING controls (scanners can't)
 The highest-impact bugs are absent checks: Broken Access Control is A01:2025, and 8 of the CWE Top 25 (2025) fall under it. For every route, resolver and handler, apply the per-route method in `references/access-control-and-apis.md`:
+- API inventory table filled (§1a there: every route, GraphQL field and RPC with its auth, role check, ownership check, body fields, rate limit, version)? An endpoint without a row has not been reviewed.
 - Authentication enforced, including new, internal, debug, admin, export and legacy routes?
 - Object fetch **scoped to the caller/tenant** (BOLA/IDOR)? Function restricted to the right role (BFLA)?
 - Writable and returned fields allowlisted (mass assignment, data exposure)?

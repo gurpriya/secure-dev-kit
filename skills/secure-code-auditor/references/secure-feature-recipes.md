@@ -32,10 +32,10 @@
 
 | Area | Recipes |
 |---|---|
-| APIs and data | 1 API endpoint / CRUD · 2 Multi-tenant data layer · 12 Search, filter, sort, pagination · 24 GraphQL · 25 WebSockets · 29 Database and migrations |
-| Identity | 3 Sign-up and email verification · 4 Login and sessions · 5 Password storage and change · 6 Reset, magic link, OTP · 7 MFA and step-up · 8 Social login (OAuth/OIDC) · 9 API keys and service auth · 10 Roles, permissions, admin |
+| APIs and data | 1 API endpoint / CRUD · 2 Multi-tenant data layer · 12 Search, filter, sort, pagination · 24 GraphQL · 25 WebSockets and SSE · 29 Database and migrations · 31 gRPC service · 32 Service behind an API gateway, internal APIs, API versions |
+| Identity | 3 Sign-up and email verification · 4 Login and sessions · 5 Password storage and change · 6 Reset, magic link, OTP · 7 MFA and step-up · 8 Social login (OAuth/OIDC) · 9 API keys and service auth · 10 Roles, permissions, admin · 34 Issuing and accepting OAuth tokens for your own API |
 | Content and files | 11 File upload and download · 13 Export and import · 14 Rendering user content |
-| Integrations | 15 Outbound requests to user URLs · 16 Receiving webhooks · 17 Payments, refunds, credits · 19 Background jobs, queues, cron · 26 LLM features · 27 Mobile clients |
+| Integrations | 15 Outbound requests to user URLs (incl. sending webhooks) · 16 Receiving webhooks · 33 Signed requests and idempotency keys (partner / public API) · 17 Payments, refunds, credits · 19 Background jobs, queues, cron · 26 LLM features · 27 Mobile clients |
 | Platform | 18 Rate limiting and abuse · 20 Caching and CDNs · 21 Logging, audit trail, errors · 22 Configuration and secrets · 23 Security headers, CSP, CORS · 28 Deployment baseline · 30 Account deletion, export, PII |
 
 ---
@@ -48,6 +48,8 @@
   4. Output is built from an explicit response DTO or `select` list, never the whole entity.
   5. Lists are paginated with a server-side maximum (for example 100); request bodies have a size limit. A rate limit applies (recipe 18). State-changing calls are POST/PUT/PATCH/DELETE, never GET, and are CSRF-protected if cookies carry the session.
   6. Errors are generic with a correlation ID. Use 404 rather than 403 when existence is itself sensitive.
+  7. The route accepts only its declared methods and content type (415 for anything else). No method-override header or `_method` field is honoured. Authenticated responses send `Cache-Control: no-store`.
+  8. The route has a row in the API inventory table (access-control-and-apis.md §1a) and in the API spec, and passes through the same middleware in every API version that exposes it. Bulk IDs are capped in number, and each one gets the ownership check.
 - **Common mistakes**
   - `findById(req.params.id)` with no owner check, because "IDs are UUIDs".
   - GET is guarded but PUT/DELETE on the same path is not; the list endpoint is scoped but the by-ID one is not. `Model.update(req.body)` or `res.json(entity)`: mass assignment in, password hash out.
@@ -56,7 +58,9 @@
   - User A requests, updates and deletes user B's record by ID → 404 (or 403) every time, and B's record is unchanged.
   - No credentials → 401. Valid login with the wrong role → 403.
   - POST with `"role":"admin"` or `"ownerId":"<B>"` added → field ignored or 400; the response contains no field outside the DTO.
-- **See also:** access-control-and-apis.md §1 (per-route trace), §2 (BOLA), §4 (mass assignment, data exposure), §5 (function-level), §6 (limits); web-frontend-and-middleware.md §3 (CSRF), §16 (errors).
+  - The JSON body sent as `text/plain` or as a form post → 415. POST with `X-HTTP-Method-Override: DELETE` → nothing is deleted. HEAD and an unlisted verb on a guarded route → same refusal as GET.
+  - The cross-user test repeated against every mounted version of the route and through the bulk variant (`ids=[mine, theirs]`) → the foreign ID is never processed.
+- **See also:** access-control-and-apis.md §1 (per-route trace), §2 (BOLA), §4 (mass assignment, data exposure), §5 (function-level), §6 (limits); web-frontend-and-middleware.md §3 (CSRF), §16 (errors); access-control-and-apis.md §15 (method override, content types, typed input), §9 (versions); recipes 32 and 33.
 
 ### 2. Multi-tenant data access layer
 - **Must**
@@ -173,6 +177,7 @@
   4. Validate the ID token: signature against the provider's JWKS, `iss`, `aud`, `exp`, `nonce`. Use it for login only, never as an API credential.
   5. Identify users by `(iss, sub)`, never by email alone. Auto-link to an existing account only when the provider asserts `email_verified=true`, the provider is one you trust for that, and the local email is verified; otherwise the user must log in to the existing account first.
   6. The client secret stays server-side. Provider tokens are encrypted at rest, requested with minimal scopes, and never sent to the browser. On success, rotate the session ID and continue into MFA if the account has it.
+  7. With more than one provider, remember which issuer each login request went to and compare it with the `iss` returned on callback (mix-up). Redirect away from the callback URL at once and send `Referrer-Policy: no-referrer` on it, so the code does not sit in the address bar or leak to other sites. Ask only for the scopes the feature needs.
 - **Common mistakes**
   - The callback never compares `state`; redirect URI registered as a prefix or wildcard. Linking by email, so an unverified email at one provider takes over the account.
   - GitHub: using the profile email without checking the verified flag from the emails API (plain OAuth, no ID token).
@@ -181,7 +186,8 @@
   - Callback with missing, wrong or reused `state` → 400 and no session.
   - ID token with wrong `aud`, wrong `nonce`, or expired → rejected.
   - Provider returns an unverified email equal to an existing local user → no auto-link, no login to that account. `?returnTo=https://evil.example` → redirected to the default page.
-- **See also:** authn-sessions-tokens.md §7 (OAuth/OIDC), §5b (account linking), §6; web-frontend-and-middleware.md §7 (open redirects).
+  - Callback whose issuer differs from the one stored for this login → rejected. The same authorization code delivered twice → the second attempt creates no session.
+- **See also:** authn-sessions-tokens.md §7 (OAuth/OIDC), §5b (account linking), §6; web-frontend-and-middleware.md §7 (open redirects); recipe 34 when your own API issues or accepts OAuth tokens.
 
 ### 9. API keys and service-to-service auth
 - **Must**
@@ -190,6 +196,8 @@
   3. Keys are accepted only in a header, never in the query string, and never logged in full.
   4. Service-to-service: prefer workload identity, mTLS or short-lived OAuth client-credentials tokens with a checked audience, over shared static secrets. One credential per caller, so it can be scoped and rotated alone.
   5. "It comes from the internal network" is not authentication. Internal endpoints authenticate callers, and the edge strips identity headers (`X-User-Id`, `X-Internal`) from outside traffic.
+  6. Rotation works without downtime: two keys can be active at once. A key is revoked or re-checked when the person who created it loses access. Secret keys never appear in front-end bundles, mobile binaries or analytics; a key meant for the browser is a separate, low-privilege publishable key.
+  7. mTLS servers require the client certificate and authorize by the identity inside it, not merely by a valid chain; forwarded-certificate headers are trusted only from your own proxy. Signed requests follow recipe 33.
 - **Common mistakes**
   - Keys stored in plaintext and shown again in the dashboard; one all-powerful key shared by every integration.
   - Internal admin API with no authentication because "only our services can reach it".
@@ -198,7 +206,8 @@
   - Revoked or expired key → 401. Key with scope `read` calls a write endpoint → 403. Key in `?api_key=` → rejected. The DB holds no value equal to an issued key.
   - Tenant A's key requests tenant B's object → 404.
   - Internal endpoint with no service credential → 401; a spoofed `X-User-Id` from outside is ignored.
-- **See also:** authn-sessions-tokens.md §9, §6; secrets-management.md §6; access-control-and-apis.md §9 (inventory), §12 (gRPC).
+  - Old and new key both work during rotation; the old one fails after revocation. A scan of the built front end finds no secret key. mTLS: no certificate, or a valid certificate for a different service → refused.
+- **See also:** authn-sessions-tokens.md §9, §6; secrets-management.md §6; access-control-and-apis.md §9 (inventory), §12 (gRPC); authn-sessions-tokens.md §9a (mTLS), §9c (cookie and token on one API); access-control-and-apis.md §14.
 
 ### 10. Roles, permissions and admin features
 - **Must**
@@ -244,6 +253,7 @@
   3. The tenant/owner scope is always ANDed in by the server and cannot be removed by any combination of filters. Counts, facets and autocomplete use the same scope.
   4. Only fields the caller may read are filterable or sortable; otherwise a prefix filter on a hidden field leaks it one character at a time.
   5. Page size is capped, deep offsets are limited or replaced by cursor pagination, and queries have a timeout.
+  6. `include`, `expand` and `fields` parameters map through an allowlist with a nesting cap. Each relation they pull in is authorized as its own read.
 - **Common mistakes**
   - `ORDER BY ${req.query.sort}`: parameters cannot bind identifiers, so this is SQL injection.
   - Passing `req.query` straight into an ORM `where` (operator injection) or into a search engine. A search index that holds all tenants' documents with the tenant filter applied in the client.
@@ -252,6 +262,7 @@
   - `?sort=password_hash`, `?sort=id;DROP TABLE x`, `?filter[resetToken][startsWith]=a` → 400.
   - `?tenantId=<B>` or any filter combination as tenant A → never returns B's rows; counts match the visible rows.
   - `?limit=100000` → capped. Search term `%` → treated literally.
+  - `?include=owner.apiKeys` or `?fields=passwordHash` → 400. `?expand=` naming a relation the caller may not read → omitted or 403, never returned.
 - **See also:** access-control-and-apis.md §6, §2, §3; the injection rows of the sink table in the relevant `lang-*.md`; web-frontend-and-middleware.md §14a (parameter pollution).
 
 ### 13. Export and import
@@ -296,6 +307,7 @@
   4. Responses are treated as untrusted. Raw bodies and detailed network errors are not returned to the user. No internal credentials or cookies are attached.
   5. Network backstop: an egress proxy or firewall that denies internal ranges, and cloud metadata protection (IMDSv2).
   6. Webhook sender: sign each payload (HMAC with a per-endpoint secret plus a timestamp) and isolate deliveries per tenant, so one slow endpoint cannot stall the rest.
+  7. Webhook sender, further: the signing secret is generated server-side, shown once, stored encrypted and can be rotated with two active at a time. The delivery log shows status and timing only, never the raw response body. "Send test event" is rate-limited. No internal headers, cookies or tokens go out, and tenant-set custom headers come from an allowlist. Changing an endpoint URL needs the same permission as creating one and is audit-logged. Retries are capped, with backoff. Payloads carry only data the endpoint's tenant may see.
 - **Common mistakes**
   - Validating the hostname string, then letting the HTTP client resolve it again (DNS rebinding) or follow a redirect to `169.254.169.254`.
   - Headless-browser or PDF renderers fetching user HTML with full network access.
@@ -304,7 +316,8 @@
   - URLs for `127.0.0.1`, `[::1]`, `169.254.169.254`, `10.0.0.1`, `0x7f000001`, `2130706433`, `file:///etc/passwd`, `gopher://…` → refused.
   - A public URL that 302-redirects to an internal address, and a hostname that resolves to a private IP → refused.
   - A slow or oversized response → cut off at the timeout or size cap. The error shown to the user does not reveal whether an internal host or port exists.
-- **See also:** access-control-and-apis.md §8 (SSRF: blocklist ranges, bypasses, resolve-then-connect), §10; iac-cloud-containers.md §4 (IMDSv2).
+  - A webhook URL that resolved to a public address when saved and resolves to `10.0.0.1` at delivery → not delivered. The delivery log for a refused or internal target shows no response body. 100 test events in a minute → throttled. A sample receiver verifies the signature with the shown secret, and rejects the same delivery replayed with an old timestamp.
+- **See also:** access-control-and-apis.md §8 (SSRF: blocklist ranges, bypasses, resolve-then-connect), §10; iac-cloud-containers.md §4 (IMDSv2); access-control-and-apis.md §16 (webhooks, sending side).
 
 ### 16. Receiving webhooks
 - **Must**
@@ -313,6 +326,7 @@
   3. The signing secret comes from the secret manager, one per endpoint and environment, with a rotation path (accept old and new during rotation).
   4. The payload is validated against a schema and treated as untrusted. For anything important (payment state), re-fetch the object from the provider's API rather than trusting the body.
   5. Acknowledge fast (2xx after durable enqueue) and process in a job. Limit body size. The route is exempt from CSRF and session auth only for this path.
+  6. Verification fails closed: a missing signature header, a missing configured secret or an unknown account gives 4xx in every environment. Where each tenant or connected account has its own secret, look the secret up from the endpoint being addressed and require the account ID inside the payload to match it.
 - **Common mistakes**
   - Verifying the signature over re-serialized JSON, which never matches, and then "temporarily" disabling the check. Treating a secret path segment or source-IP allowlist as the only authentication.
   - No deduplication, so a retried `payment.succeeded` credits the account twice.
@@ -321,7 +335,8 @@
   - No signature, wrong signature, or a body changed by one byte → 4xx and no side effect.
   - Valid signature with a timestamp 10 minutes old → rejected.
   - The same valid event delivered twice, and two copies in parallel → processed once.
-- **See also:** access-control-and-apis.md §10; web-frontend-and-middleware.md §14 (idempotency, races), §15 (constant-time compare); recipe 19.
+  - With the secret unset in configuration → requests are refused, not accepted. An event validly signed for account A sent to account B's endpoint → refused.
+- **See also:** access-control-and-apis.md §10; web-frontend-and-middleware.md §14 (idempotency, races), §15 (constant-time compare); recipe 19; access-control-and-apis.md §16 (webhooks, receiving side).
 
 ### 17. Payments, checkout, refunds, credits
 - **Must**
@@ -349,6 +364,7 @@
   3. The client IP comes from the socket, or from `X-Forwarded-For` only as set by proxies you configured as trusted (the rightmost untrusted hop). Never trust the header blindly.
   4. Counters live in a shared store so limits hold across instances. Decide and document what happens when that store is down; auth endpoints should fail closed. Count the work, not the request: batched GraphQL operations, bulk endpoints and array parameters count per item.
   5. Respond 429 with `Retry-After`; log and alert on triggers. Per-tenant quotas and provider-side spending caps limit denial of wallet. The edge (CDN/WAF) handles volume; the app handles per-account logic. The origin is not reachable around the edge.
+  6. The limiter key uses the matched route name, not the raw path, so `/login/`, `/LOGIN` and an older API version share one budget. A key that is free to create (a new account, another API key) is never the only key. A success on an unrelated account does not reset the counter.
 - **Common mistakes**
   - An in-memory limiter per pod, so the real limit is N times the configured one. `trust proxy: true`, letting any client spoof its IP with one header.
   - A limit on `/login` but not on `/mfa/verify`, `/reset` or the GraphQL login mutation.
@@ -358,6 +374,7 @@
   - Attempt N+1 inside the window → 429 with `Retry-After`; allowed again after the window. The same attempts with a different `X-Forwarded-For` on each request → still limited.
   - One account attacked from many IPs → the account-level limit triggers; one IP against many accounts → the IP-level limit triggers.
   - 50 aliased login mutations in one GraphQL request → counted as 50.
+  - The same attempts spread over `/login`, `/login/` and the previous API version → one shared budget. An array of 100 codes in one request → counted as 100 or rejected.
 - **See also:** access-control-and-apis.md §6, §7; authn-sessions-tokens.md §4; web-frontend-and-middleware.md §13; llm-and-ai-apps.md §8.
 
 ### 19. Background jobs, queues and cron
@@ -463,6 +480,7 @@
   4. Inputs use typed input objects that contain only writable fields. Output types do not expose internal fields merely because they exist on the model.
   5. In production, errors are masked (no stack traces or SQL). Introspection and field suggestions are disabled for private APIs; this is hardening, not access control.
   6. With cookie authentication: accept only `application/json` POST for mutations and keep the server's CSRF protection on. Per-request data loaders are not shared between users.
+  7. Subscriptions are authorized when the client subscribes and again before each event is sent. In a federated graph the subgraphs accept requests only from the router and still authorize inside reference resolvers. File uploads have count and size limits. Resolver arguments reach a database only as bound parameters or schema-checked values. Automatic persisted queries are a cache, not an allowlist.
 - **Common mistakes**
   - Authorization on top-level queries only; a nested field (`order { customer { email } }`) walks to data the caller cannot fetch directly.
   - A DataLoader or resolver cache created once at startup and shared across users.
@@ -471,15 +489,17 @@
   - User A reaches B's object through every path: direct query, `node(id)`, and a nested relation → null or an authorization error on each.
   - A query nested 50 levels deep, one with 1,000 aliases, and a batch of 100 operations → rejected before execution.
   - `first: 100000` → capped. Mutation input with a non-writable field → validation error.
+  - A mutation sent over GET, or as a form post with a session cookie → refused. User A subscribes to B's events → nothing is delivered. A direct `_entities` query to a subgraph from outside the router → refused.
 - **See also:** access-control-and-apis.md §11 (GraphQL), §2, §4, §6; web-frontend-and-middleware.md §3.
 
-### 25. WebSockets / real-time
+### 25. WebSockets / real-time (incl. Server-Sent Events)
 - **Must**
   1. Authenticate at the handshake. For cookie authentication, check `Origin` against an exact allowlist (cross-site WebSocket hijacking is CSRF for sockets). For tokens, use a short-lived single-use ticket or the first message, not a long-lived token in the URL.
   2. Authorize every subscription and every message: channel or room names derived from IDs are checked against the caller's rights server-side.
   3. Messages are schema-validated; they are untrusted input exactly like HTTP bodies. Size limits, per-connection message rate limits and per-user connection limits are set.
   4. Long-lived connections re-check the session periodically and are closed on logout, password change, role change or token expiry.
   5. Broadcasts are built per recipient or per authorized channel. Never fan out one tenant's event to a global channel and filter in the client. `wss://` only. The data sent uses the same output DTOs as the REST API.
+  6. Server-Sent Events follow the same rules: authorize per stream and per event, cap open streams per user, keep CORS strict on the stream route, send `Cache-Control: no-store`, and put no long-lived token in the stream URL.
 - **Common mistakes**
   - Auth checked on connect, then `subscribe("orders:" + anyId)` accepted without a check.
   - No Origin check with cookie auth; `CheckOrigin: return true` or `origins: "*"` copied from a tutorial.
@@ -488,6 +508,7 @@
   - Handshake with `Origin: https://evil.example` and a valid cookie → refused. Handshake with no credentials → refused.
   - User A subscribes to B's channel, or to another tenant's → denied, and no events arrive.
   - A message over the size limit, or 1,000 messages in a second → connection closed or throttled. Log the user out over HTTP → the open socket is closed or its next message is refused.
+  - A connection ticket used a second time, or after it expired → refused. An SSE stream opened by user A never carries B's events.
 - **See also:** access-control-and-apis.md §13 (WebSockets), §2, §3; web-frontend-and-middleware.md §3, §4.
 
 ### 26. LLM feature (chat, RAG, tools/agents)
@@ -517,6 +538,7 @@
   4. Tokens live in the platform secure store (iOS Keychain, Android Keystore-backed storage), are excluded from backups, and are short-lived with rotating refresh tokens revocable per device.
   5. Deep links: prefer verified Universal Links / App Links to custom URL schemes for anything carrying credentials or codes. Treat every link parameter as untrusted; a link never triggers a sensitive action without confirmation.
   6. TLS validation is never disabled; no cleartext traffic. Pinning is optional and needs a rotation plan. WebViews load only your own allowlisted origins; JavaScript bridges are not exposed to other content. Nothing sensitive goes to logs, analytics, screenshots or the clipboard.
+  7. Pinning and attestation do not make requests trustworthy: a user can still read, change and replay their own app's traffic. "Mobile-only" endpoints get the same authorization, validation, rate limits and inventory row as any public endpoint.
 - **Common mistakes**
   - A third-party secret key or "internal" API key compiled into the app. Tokens in `SharedPreferences`/`UserDefaults` or AsyncStorage in plaintext.
   - A custom-scheme OAuth redirect that another installed app can claim; a debug build setting that trusts all certificates shipped to release.
@@ -580,6 +602,84 @@
   - User A requests export or deletion of user B's account → 404. Export without recent authentication → step-up demanded.
   - Retention job run on fixtures → records older than the period are removed or anonymized, newer ones are untouched.
 - **See also:** compliance-map.md (GDPR, HIPAA, PCI retention rows; process evidence the organization must supply); access-control-and-apis.md §2, §4; web-frontend-and-middleware.md §16; recipes 13 and 21.
+
+### 31. gRPC service
+- **Must**
+  1. One unary and one stream interceptor authenticate every call (verified token or mTLS peer identity). A permission table keyed by the exact method name (`/package.Service/Method`) decides who may call what, and a method missing from the table is denied.
+  2. Identity and tenant come from the verified credential and are placed in the context by the interceptor. Handlers never read them from client metadata. Object-level checks are done in the handler or the service layer, as in recipe 1.
+  3. TLS on every listener that is not loopback; mTLS between services, with the caller's identity authorized, not just its certificate chain (recipe 9).
+  4. Limits: a server-enforced deadline, a maximum message size, caps on concurrent streams and on stream lifetime. Request messages are validated (lengths, ranges, enums); protobuf types alone are not validation.
+  5. Update methods allowlist the field-mask paths a caller may change. Response messages are built for the API, not copied from the database row.
+  6. Reflection, channelz and admin services are registered only in development builds. The standard health service is the only thing that may be public, and only if probes need it.
+  7. If a REST gateway or transcoder fronts the service: both entry paths run the same interceptors, the gateway does not turn client headers into identity metadata, and the raw gRPC port is not reachable from outside.
+- **Common mistakes**
+  - An auth interceptor for unary calls only; streaming methods are open. Method names matched by prefix or `contains`.
+  - `x-user-id` or `x-tenant` read from metadata because "our gateway sets it". Reflection left on from the tutorial.
+- **Framework shortcuts:** grpc-go: `grpc.ChainUnaryInterceptor` and `grpc.ChainStreamInterceptor`, `grpc.MaxRecvMsgSize`, `credentials.NewTLS`; go-grpc-middleware has auth and selector helpers (verify). grpc-java: a `ServerInterceptor` (one interface covers unary and streaming), `maxInboundMessageSize`. ASP.NET Core gRPC: `[Authorize]` on services and methods plus a fallback policy, `MaxReceiveMessageSize`, map the reflection service only in development. Python grpcio: `grpc.ServerInterceptor`, `add_secure_port`, the `grpc.max_receive_message_length` option. tonic: interceptors or tower layers, `max_decoding_message_size`. Request validation: protovalidate (verify). grpc-gateway: an incoming header matcher that refuses identity keys (verify the option name).
+- **Abuse-case tests to write**
+  - Generated from the service descriptor: every method, unary and streaming, called with no credentials → `UNAUTHENTICATED`; called by a low-privilege user → `PERMISSION_DENIED` unless the table allows it. A new method with no table entry → denied.
+  - User A passes B's object ID → `NOT_FOUND` or `PERMISSION_DENIED`. Forged `x-user-id` metadata → not used. An update with `role` in the field mask → rejected.
+  - A plaintext connection → refused. A message over the size limit → `RESOURCE_EXHAUSTED`. A reflection request against the production configuration → unimplemented.
+- **See also:** access-control-and-apis.md §12 (gRPC), §1a (inventory), §14; authn-sessions-tokens.md §9a; fix-playbooks-code.md §60.
+
+### 32. Service behind an API gateway, internal APIs and API versions
+- **Must**
+  1. The service authenticates its caller itself: it verifies the token (signature, issuer, audience, expiry) or the calling service's mTLS identity. The gateway is an extra layer, never the only one.
+  2. If the gateway passes identity in headers, it deletes the client's own copies and sets its values on every route, and the service accepts them only over an authenticated channel from the gateway. A missing header means deny.
+  3. The network lets only the gateway (and named callers) reach the service. Internal and admin APIs listen on a separate port or host that the public gateway does not route.
+  4. Gateway routes are an allowlist of method + path, each with an authorizer. Requests with paths that are not in normal form (`..`, `;`, encoded slash or backslash, double slash, `%00`) are refused at the edge. The service decides authorization on the route its framework matched, not on a string test of the path.
+  5. Every API version that is mounted runs the current authentication, authorization and validation middleware. A version is retired by unmounting it, with a date agreed with its clients.
+  6. The API spec is generated from code or checked against the route table in CI; a route that is not in the spec, or has no declared auth and permission, fails the build. Swagger UI, the raw spec, GraphiQL and debug endpoints are off or behind login in production for private APIs.
+  7. Requests and responses are validated against the schema (unknown request fields rejected; responses checked in tests). Body-size and time limits exist at the gateway and again in the service. Tokens and personal data are not written to gateway or service logs.
+- **Common mistakes**
+  - "Auth is handled by the gateway" while the service has a public load balancer, or any pod in the cluster can call it.
+  - `X-User-Id` trusted from whoever sends it. A gateway rule "`/admin/*` requires admin" bypassed with `/public/..;/admin` or `/ADMIN`.
+  - `/v1` left running without the fix that went into `/v2`.
+- **Framework shortcuts:** Spring Security resource server, ASP.NET Core `AddJwtBearer`, `express-oauth2-jwt-bearer` or `jose` (Node), Authlib or PyJWT with a JWKS client (Python), `coreos/go-oidc` (Go) verify tokens inside the service. Kubernetes NetworkPolicy, cloud security groups or a service-mesh authorization policy restrict who can call. Route listing for the CI check: `rails routes`, `php artisan route:list`, Spring's request-mapping listing, FastAPI `app.routes`, Nest/Express route introspection (verify per stack). Gateway options that reject or normalise odd paths differ per product; verify and test with the list below.
+- **Abuse-case tests to write**
+  - A direct call to the service address without the gateway and without a token → 401. Through the gateway with a forged `X-User-Id` or `X-Tenant-Id` → the forged value is not used.
+  - For one protected route: `/x/..;/admin/users`, `/admin%2fusers`, `//admin/users`, `/ADMIN/users`, `/admin/users/`, `/admin/users.json` → the same refusal as `/admin/users`.
+  - The cross-user and wrong-role tests of recipe 1 run against every mounted version. A route added without a spec entry → CI fails. Production config: docs and debug URLs → 404 or login.
+- **See also:** access-control-and-apis.md §14 (gateways), §9 (inventory), §1a, §15; web-frontend-and-middleware.md §11 (smuggling, hop-by-hop headers); fix-playbooks-code.md §55, §57; fix-playbooks-platform.md §20, §24; recipe 28.
+
+### 33. Signed requests and idempotency keys (partner or public API)
+- **Must**
+  1. Prefer an existing scheme and library over inventing one: mTLS, OAuth client credentials (recipe 34), your cloud's request signing, or HTTP Message Signatures (RFC 9421; verify library support).
+  2. If you sign with a shared secret: one secret per client, from a CSPRNG, stored like an API key that must stay readable (encrypted, in the secret manager). The signature is a real HMAC (SHA-256) from the standard library, and the server fixes the algorithm.
+  3. The signed string covers method, host, path, sorted query parameters, the listed headers, a hash of the body and a timestamp, joined with separators that cannot appear inside the parts. The server verifies over the raw bytes before parsing and uses exactly the values it verified.
+  4. Replay protection: reject timestamps more than a few minutes off and remember each signature or nonce for that window in a shared store. Compare signatures in constant time.
+  5. Endpoints that move money or create orders require an `Idempotency-Key`. The server stores (caller, key) under a unique constraint with a hash of the request, inserts before doing the work, returns the stored response for the same request, refuses the same key with a different request, and expires entries after a set time.
+  6. Key rotation: two active secrets per client during a changeover. Signature failures are logged without the secret or the full signature.
+- **Common mistakes**
+  - Signing only the body, so the signature works on any path. `sha256(secret + body)` instead of HMAC. Verifying after the JSON was parsed and re-serialised.
+  - An idempotency table keyed on the key alone, so one customer can read another's stored response. Check-then-insert, so two parallel requests both run.
+- **Framework shortcuts:** HMAC and constant-time compare from the standard library: Node `crypto.createHmac` and `timingSafeEqual`, Python `hmac.new` and `hmac.compare_digest`, Go `hmac.New` and `hmac.Equal`, Java `Mac` and `MessageDigest.isEqual`, .NET `HMACSHA256` and `CryptographicOperations.FixedTimeEquals`, PHP `hash_hmac` and `hash_equals`, Ruby `OpenSSL::HMAC` and `ActiveSupport::SecurityUtils.secure_compare`. Raw-body access per framework: recipe 16. Idempotency: a table with a unique index is enough; no library needed.
+- **Abuse-case tests to write**
+  - A correctly signed request replayed inside the window, and after it → refused both times. The signature from one path or method used on another → refused. One changed body byte or query parameter → refused. A duplicate query parameter added after signing → refused.
+  - The same payment request twice, and twice in parallel, with one idempotency key → one charge, same response. The same key with a different amount → refused. Customer B using customer A's key → treated as B's own new request; A's response is never returned.
+  - A money-moving request with no idempotency key → 400.
+- **See also:** access-control-and-apis.md §17 (replay, idempotency, signing); authn-sessions-tokens.md §9b; web-frontend-and-middleware.md §14 (races), §15 (constant-time compare); fix-playbooks-code.md §62, §32; recipes 9, 16 and 17.
+
+### 34. Issuing and accepting OAuth tokens for your own API (authorization server and resource server)
+- **Must**
+  1. Use a maintained authorization-server product or library; do not write the token endpoint from scratch. Allow only authorization code + PKCE (S256) for user logins and client credentials for services. No implicit flow, no password grant.
+  2. Redirect URIs are matched exactly against the registered list. Authorization codes are single-use, live for about a minute, and are bound to the client, the redirect URI and the PKCE challenge; a second use revokes the tokens issued from the first.
+  3. Scopes granted = requested ∩ allowed for this client ∩ approved by the user. A refresh never returns more than the original grant.
+  4. Access tokens are short-lived (minutes) and carry an audience. Refresh tokens are rotated on every use; reuse of an old one revokes the whole family; they are bound to the client and revoked on logout, password change and consent withdrawal. Public clients (browser, mobile, desktop) get no client secret.
+  5. The resource server verifies signature, issuer, audience and expiry on every request, and every endpoint names the scope it needs and compares whole scope values. A scope says what the *application* may do; the user's own permissions and object ownership are still checked (recipes 1 and 10).
+  6. Device-code flow is enabled only for clients that need it. Its approval page names the application and the scopes and asks for an explicit yes; user-code entry is rate-limited; codes expire in minutes.
+  7. Client registration is not open to anyone, or is restricted in what it may register (redirect URIs reviewed; no server-side fetch of caller-supplied `jwks_uri` or logo URLs without the guard from recipe 15). Signing keys are in a KMS or secret manager, published through JWKS, and rotated with overlap.
+- **Common mistakes**
+  - Redirect URI checked with `startsWith` or a wildcard subdomain. Scope checked with a substring test, or only at the gateway.
+  - Refresh tokens that never expire and are not rotated. A token for one API accepted by another because nobody checks `aud`.
+  - Tokens or codes accepted from, or logged with, the URL.
+- **Framework shortcuts:** Authorization servers: Keycloak, a managed identity provider, Spring Authorization Server, OpenIddict or Duende IdentityServer (.NET), `node-oidc-provider`, Ory Hydra, Authlib (Python), Doorkeeper (Rails), Laravel Passport. Resource servers: Spring Security `oauth2ResourceServer` with `hasAuthority("SCOPE_x")`, ASP.NET Core `AddJwtBearer` with policies, `jose` or `express-oauth2-jwt-bearer`, FastAPI `SecurityScopes`, DRF with django-oauth-toolkit `TokenHasScope`. Verify defaults (PKCE required? refresh rotation on?) against current docs; several of these leave them as options.
+- **Abuse-case tests to write**
+  - Authorization request with a redirect URI that differs by path, host or one character → refused. Token request without the PKCE verifier, or with a wrong one → refused. A code used twice → refused, and the first tokens are revoked.
+  - A refresh token used twice → the second use fails and the family is revoked. A refresh asking for a wider scope → refused.
+  - A token without the needed scope → 403. A token minted for another audience → 401. A token with the right scope for another user's object → 404.
+  - Device flow: an expired user code, and a burst of wrong codes → refused or throttled; a client not enabled for the flow → refused.
+- **See also:** authn-sessions-tokens.md §7 (OAuth/OIDC), §6 (JWT), §9c; fix-playbooks-code.md §51, §18; recipes 8 and 9.
 
 ---
 
