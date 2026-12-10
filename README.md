@@ -40,7 +40,7 @@ For developers without a security team, the skill also has modes that cover the 
 |---|---|
 | `/secure-code-auditor fix` (or `fix critical`, `fix SCA-2026-004`) | Fixes findings in risk order, one root cause at a time: failing test first, the framework's own fix, a rollout that doesn't break existing users, and the steps only you can do. |
 | `/secure-code-auditor explain SCA-2026-004` (or `explain SSRF`) | A plain-language explanation: what it is, how it would be used against your code, the right fix, the fixes that look right but aren't, and how to test it. |
-| `/secure-code-auditor build password reset` | Security requirements and abuse-case tests for a feature *before* you write it (30 recipes: login, sign-up, uploads, payments, webhooks, multi-tenant data, OAuth login, LLM features, and more). |
+| `/secure-code-auditor build password reset` | Security requirements and abuse-case tests for a feature *before* you write it (34 recipes: login, sign-up, uploads, payments, webhooks, multi-tenant data, OAuth login, LLM features, and more). |
 | `/secure-code-auditor verify` | Re-checks that every fix and its test are still in place. |
 
 Each run writes to the app repo:

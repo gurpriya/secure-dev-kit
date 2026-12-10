@@ -28,11 +28,28 @@ rg -n -i -e '\b(refund|withdraw|payout|redeem|transfer|balance|coupon|voucher)\w
 rg -n -i -e 'x-forwarded-for|x-real-ip|forwarded-host|req\.ips\b|trust proxy|ForwardedHeaders|remote_ip|REMOTE_ADDR|use-forwarded-headers' -g '!*.md' .   # client-IP or host trust used for allowlists/rate limits
 rg -n -i -e '\b(iban|bank_?account|account_?number|routing|ssn|tax_?id|card_?number|password_?hash|api_?key)\b' -g '*.graphql' -g '*.gql' -g '*resolver*' -g '*serializer*' -g '*dto*' -g '*schema*' .   # sensitive fields exposed in API types: need field-level authz
 rg -n -e 'reqwest::|ureq::|hyper::Client|surf::|ktor\.client|OkHttpClient|\.get\(&?\w*(url|uri|source|target)' -g '*.rs' -g '*.kt' .   # outbound HTTP in Rust/Kotlin (SSRF)
+# API-specific request handling (§2, §5, §9, §15)
+rg -n -i -e 'x-http-method(-override)?|x-method-override|methodOverride|HiddenHttpMethodFilter|http_method_override|UseHttpMethodOverride|["\x27]_method["\x27]' .   # §15 a header or field that changes the HTTP method after the gateway, CSRF or CORS check saw another one
+rg -n -i -e '["\x27/](api/)?v[0-9]+(/|["\x27])' -e '\b(deprecated|legacy|sunset)\b' -g '!*.md' -g '!*lock*' -g '!*test*' .   # §9 every mounted API version: same middleware and fixes as the newest one?
+rg -n -i -e '\b(ids|batch|bulk)\b\s*[=:\[(]' -e '/(batch|bulk)\b' -e '\b(include|expand|embed|fields|populate)\b.{0,40}(req|request|query|params|args)\b' -g '!*.md' -g '!*test*' .   # §2 bulk ids and include/expand/fields parameters: every id and every expanded relation needs the ownership check
+rg -n -e '\[\$(ne|gt|gte|lt|in|nin|regex|where|or)\]' -e '\.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\s*(req\.(body|query)\s*[,)]|\{[^}]*req\.(body|query|params)\.\w+\s*[,}])' .   # §15 request value used as a database filter without a type check (NoSQL operator injection)
+rg -n -i -e 'bodyParser\.(text|raw|urlencoded|xml)|express\.(text|urlencoded)\(|type:\s*["\x27]\*/\*|get_json\(\s*force|consumes\s*=|@Consumes|\[Consumes\(|\[FromForm\]|application/xml|text/xml|xml2js|xml-bodyparser|AddXmlSerializerFormatters|jackson-dataformat-xml|soapaction|wsdl|WSHandler|WSSecurity|SignedXml' -g '!*.md' -g '!*lock*' .   # §15, §18 content types each endpoint accepts: a JSON endpoint must refuse form, text and XML bodies
+rg -n -i -e 'swagger|openapi|redoc|api-docs|springdoc|UseSwagger|docs_url|openapi_url|SwaggerModule\.setup|drf_spectacular|rswag|l5-swagger' -g '!*.md' -g '!*lock*' .   # §9 API docs: served in production? does the spec match the routes in the §1a table?
+# GraphQL (§11), gRPC (§12), WebSocket and SSE (§13)
+rg -n -i -e 'introspection|playground|graphiql|depth_?limit|max_?(query_?)?depth|max_?complexity|complexity_?limit|costLimit|allowBatchedHttpRequests|csrfPrevention|persisted|_entities|__resolveReference|resolve_reference|graphqlUploadExpress|\bUpload\b' -g '!*.md' -g '!*lock*' .   # §11 which GraphQL limits and switches exist at all? none of them = finding candidates
+rg -n -e 'Subscription\s*[:={]|@Subscription\(|\bsubscribe\s*[:(]|withFilter\(|asyncIterator|asyncIterableIterator|connectionParams|onConnect' -g '!*.md' -g '!*lock*' .   # §11 subscriptions: authorized at connect, at subscribe and per event?
+rg -n -e 'grpc\.NewServer\(|ServerBuilder|ServerInterceptor|UnaryInterceptor|StreamInterceptor|ChainUnaryInterceptor|ChainStreamInterceptor|AddGrpc\(|MapGrpcService|MapGrpcReflectionService|ProtoReflectionService|grpc\.server\(|grpc\.aio\.server\(|add_insecure_port|insecure\.NewCredentials|grpc\.WithInsecure|usePlaintext\(|MaxRecvMsgSize|max_receive_message_length|maxInboundMessageSize|max_decoding_message_size|metadata\.FromIncomingContext|invocation_metadata|runtime\.NewServeMux|google\.api\.http|tonic::transport::Server|channelz' .   # §12 gRPC servers, interceptors, plaintext, size limits, metadata, REST transcoding
+rg -n -i -e 'WebSocketServer\(|websocket\.Upgrader|websocket\.Accept\(|InsecureSkipVerify|OriginPatterns|verifyClient|setAllowedOrigins|setAllowedOriginPatterns|allowed_request_origins|OriginValidator|\.on\(["\x27]message|@SubscribeMessage|@MessageMapping|MapHub<|maxPayload|SetReadLimit|maxHttpBufferSize' -e 'text/event-stream|EventSource\(|SseEmitter|EventSourceResponse|StreamingHttpResponse' .   # §13 WebSocket/SSE: origin check, per-message authorization, size limits
+rg -n -i -e '(wss?|https?)://[^\s"\x27]*[?&](access_?token|token|api_?key|apikey|jwt|auth)=' -e '(query|args|GET|searchParams|getParameter|url\.Query\(\))\W{1,8}(access_?token|token|api_?key|apikey|jwt)\b' .   # §13 and authn-sessions-tokens.md §9: credentials carried in a URL end up in logs
+# Gateway and service-to-service trust (§14), webhooks and signed requests (§16, §17)
+rg -n -i -e 'x-(user|tenant|account|org|role|roles|scopes?|authenticated|internal|consumer|remote-user|forwarded-user|forwarded-client-cert|original-url|rewrite-url)\b' -g '!*.md' .   # §14 identity or routing headers read by the service: who strips the client copy at the edge?
+rg -n -i -e 'proxy_pass|merge_slashes|allow_encoded_slashes|AllowEncodedSlashes|path_with_escaped_slashes_action|normalize_path|setAllowUrlEncodedSlash|setAllowSemicolon|setRemoveSemicolonContent|useTrailingSlashMatch|strict_slashes|StrictSlash|RedirectTrailingSlash|caseSensitive|case_sensitive|LowercaseUrls' .   # §14 path handling: does the gateway match the same path the service routes?
+rg -n -i -e 'webhook|x-hub-signature|stripe-signature|x-slack-signature|x-twilio-signature|svix-|constructEvent|x-signature|x-timestamp|x-nonce|idempotency[-_]?key' -g '!*.md' -g '!*lock*' .   # §16 inbound and outbound webhooks; §17 signed requests and idempotency keys
 ```
 
 **Why this file is different:** scanners almost never find these bugs. A missing `WHERE owner_id = ?` looks like normal code, so it cannot be grepped. You have to reason route by route. The greps below only find *candidates*. Every finding needs the per-route trace in the method below.
 
-Labels to attach: A01:2025 (A01:2021, or A10:2021 for SSRF); API1–API10:2023; CWE-862/863/639/915/213/285/770/918; ASVS `v5.0.0-` V8 (Authorization), V4 (API), V2 (business logic).
+Labels to attach: A01:2025 (A01:2021, or A10:2021 for SSRF); API1–API10:2023 (each item mapped to sections and playbooks in standards-map.md §2.1); CWE-862/863/639/915/213/285/770/918; ASVS `v5.0.0-` V8 (Authorization), V4 (API), V2 (business logic).
 
 ---
 
@@ -57,6 +74,23 @@ Labels to attach: A01:2025 (A01:2021, or A10:2021 for SSRF); API1–API10:2023; 
 
 Proof of exploit (non-destructive): two test users A and B. As A, request B's object ID. Expect 403/404, not 200. Turn this into the regression test.
 
+## 1a. API inventory table (mandatory on every API audit)
+
+Fill this table **before** judging any single endpoint. One row per operation the server can be asked to perform: a REST method + path, a GraphQL field (`Query.x`, `Mutation.y`, `Subscription.z`, plus `node`/`nodes` and `_entities`), a gRPC `Service/Method`, a WebSocket or SSE message type or channel, a webhook receiver, a queue consumer, a tool an agent can call.
+
+| Operation (method + path, GraphQL field, or RPC) | Version | Auth required? (where enforced) | Role / permission check (where) | Object ownership check (where) | Body fields accepted | Rate limit | Notes |
+|---|---|---|---|---|---|---|---|
+| `PUT /api/v2/invoices/{id}` | v2 | yes, global middleware `auth.ts:12` | `requireRole("billing")` `routes/invoices.ts:40` | **none**: `findById(id)` `invoices.ts:44` | whole body (`update(req.body)`) | none | v1 twin still mounted without the role check |
+| `Mutation.updateUser` | n/a | yes, context builder | none | `policy.canEdit` in service layer | `UpdateUserInput` (4 fields) | per account | |
+
+Rules:
+- **An endpoint without a row has not been reviewed.** Say in the report how many operations exist and how many rows you filled. If you stopped early, list what is left.
+- Build the rows from the router and handler code (the "Grep first" block), never from the API docs. Then compare with the OpenAPI/GraphQL schema and any gateway config in the repo: a route in code but not in the spec is a **shadow** endpoint, a route in the spec or gateway but gone from code is **documentation drift**, an old version still mounted is a **zombie** (§9).
+- Write the **file:line** of each check, or the word `none`. "Probably in middleware" is not an entry; open the middleware and confirm it runs for this route and this HTTP method.
+- "Body fields accepted" is the DTO or schema name, or `whole body` when the request object goes straight to the model (§4).
+- You may group routes into one row only when they share the same handler pattern and the same middleware chain, and you list how many routes the row stands for.
+- Each cell that says `none`, `whole body` or `client-supplied` is a finding candidate: §2 (ownership), §4 (fields), §5 (role), §6 (rate limit), §9 (version).
+
 ---
 
 ## 2. BOLA / IDOR (API1:2023, CWE-639/862/863)
@@ -70,6 +104,13 @@ rg -n -e 'WHERE\s+id\s*=\s*(\?|\$1|%s|:id)' -e 'req\.params\.id' .   # raw SQL b
 rg -n "req\.(params|query|body)\.(user_?id|userId|owner|tenant|account|org)" . # identity from client
 ```
 Then confirm there is no owner/tenant predicate and no policy call before the data is used or returned.
+
+**REST shapes that hide the same bug.** Check each one for every resource in the §1a table:
+- **Nested resources.** `/orgs/{org}/invoices/{id}` checks that the caller belongs to `org`, then loads the invoice by `id` alone. The query needs both: `WHERE id = ? AND org_id = ?`.
+- **Bulk and batch.** `POST /invoices/batch {"ids":[1,2,3]}`, `DELETE /files?ids=1,2`, or a `/batch` endpoint that replays sub-requests inside the server (often skipping the middleware). Every ID gets the check; an ID that is not the caller's is never processed.
+- **Filter, sort, expand, include, fields.** `?include=owner.apiKeys`, `?expand=customer`, `?fields=passwordHash`, `?filter[tenant_id]=2`, `?sort=resetToken`. A relation pulled in by `include`/`expand` skips the check made on the parent. A filter or sort on a hidden field leaks it one character at a time. Allowlist the names and authorize each expanded relation as its own read.
+- **Sequential vs random IDs.** Sequential IDs make guessing trivial. Random UUIDs (v4) only slow it down, and time-based ones (v1, v7) are partly guessable. Neither replaces the check.
+- **Second lookup paths.** The same object reached by slug, email, external reference or file key, or a `/me` route that also honours `?user_id=`.
 
 **Fix.** Scope the query to the principal, or load then authorize with a central policy. Use 404 rather than 403 if existence itself is sensitive.
 ```js
@@ -160,6 +201,12 @@ Rails: `params.require(:user).permit(:display_name)`. Laravel: `$fillable = ['di
 ```
 rg -n "permitAll|AllowAnonymous|skip_before_action :authenticate|skip_authorization|public_route|@Public\(\)|auth: *false" .
 ```
+**Verb tricks.** Check what the guard is keyed on:
+- **Verb tampering.** A guard that lists methods (`only: [:create]`, `methods: ["GET", "POST"]`, a `<security-constraint>` with `<http-method>` entries, `if (req.method === "POST") check()`) leaves every unlisted verb unguarded: PUT, PATCH, DELETE, or a made-up verb such as `FOO` that some servers pass to the default handler. Routes registered for all methods (`app.all`, `@RequestMapping` with no `method`, `Route::any`) have the same problem in reverse.
+- **HEAD and OPTIONS.** Most frameworks route HEAD to the GET handler, so a GET handler with side effects can be triggered by HEAD, and a guard that names only GET may not cover HEAD. OPTIONS is answered by CORS middleware before authentication, which is fine as long as it returns headers only and never runs the handler or lists data.
+- **Method override.** A header or field that rewrites the method after the gateway looked at it (§15).
+- **Old versions.** `/v1/` mounted without the guard `/v2/` has (§9).
+
 **Fix.** Deny by default: a global auth plus policy middleware where every route must declare a permission, and a CI test that fails if a route lacks one. Admin controllers inherit from an admin-guarded base. Enforce on the server per method. **Never make middleware the only layer.** CVE-2025-29927 (Next.js: the `x-middleware-subrequest` header skipped middleware on self-hosted deployments; secondary source, verify the affected versions) shows that edge or middleware auth can be bypassed. Re-check in the handler or data layer.
 
 ## 5a. Signed URLs and object-storage references (CWE-639/284/613)
@@ -180,11 +227,32 @@ rg -n "generate_presigned_(url|post)|getSignedUrl|createPresignedPost|generateSi
 
 **Fix.** Cap pagination server-side (`Math.min(limit, 100)`). Set body/upload limits and timeouts. Key rate limits on account + IP/device, not IP alone. Add per-tenant quotas, spending caps on SMS/email/LLM providers, and cost limits on expensive operations. Return 429 + `Retry-After`.
 
+**Rate-limit bypasses to check for** (a limiter that exists is not a limiter that works):
+1. **Spoofed client IP.** The key comes from `X-Forwarded-For`, `X-Real-IP` or `req.ip` with every proxy trusted. A new header value on each request is a new bucket. Take the address from the socket, or from the header only as written by proxies you configured.
+2. **Wrong key.** Per IP only: the attacker rotates addresses, and one office behind NAT gets locked out. Per API key or account only: the attacker signs up for more accounts or keys. Sensitive endpoints need both, plus a key on the *target* (the username, phone number or coupon being guessed).
+3. **Path variants.** The key includes the raw path, so `/login`, `/login/`, `/LOGIN`, `/login?x=1` and `/v1/login` each get their own budget. Key on the matched route name.
+4. **Many operations in one request.** GraphQL aliases and batches (§11), bulk endpoints, or an array where one value was expected (`{"otp":["0000","0001", …]}`). Count the work, not the HTTP request.
+5. **Counter in process memory** with several instances: the real limit is N times the configured one.
+6. **Reset tricks.** A counter cleared on any success lets the attacker log in to their own account between guesses.
+7. **Fail open.** The limiter lets everything through when its store (Redis) is down.
+
+**Time limits.** No server read/header timeout (slow-body requests hold connections open), no per-request deadline, no database statement timeout, no timeout on outbound calls. One slow query per request is enough to exhaust a pool. LLM-backed endpoints need cost limits as well as request limits (§19).
+
 ## 7. Sensitive business flows (API6:2023)
 
 **Exploit.** Bots scalp inventory, farm referral credits, spam comments, mass-create accounts, or enumerate gift cards. The flow works "as designed", just at machine speed.
 
 **Fix (design).** Identify the flows whose abuse costs money (checkout, signup bonus, voting, booking). Add per-account and per-device limits, anomaly detection, bot detection or human verification, and delays. Server-side state machines must reject out-of-order steps (pay → ship without confirm). This is often a design finding: report it with the business impact. See also race conditions in web-frontend-and-middleware.md.
+
+**What to look for in code.**
+- **Price or quantity from the client:** `price`, `total`, `discount`, `currency` read from the body; negative or fractional quantities accepted (playbook §33).
+- **Step skipping:** each step of a flow is its own endpoint and none checks that the previous one happened (`POST /checkout/confirm` without a paid order; `POST /kyc/approve` without an upload). A status field settable from the body (`{"status":"paid"}`) is the same bug.
+- **Coupon stacking and reuse:** no unique constraint on (coupon, user) or (coupon, order); several codes applied to one order; a code applied, the cart changed, the discount kept; parallel redemption (web-frontend-and-middleware.md §14).
+- **Enumeration:** an endpoint answers differently for "exists" and "does not exist" (users, emails, order numbers, gift cards, invite codes), or short sequential codes can be walked without a limit.
+- **Scraping:** list or search endpoints that return everything to any account (or to nobody at all), with no page cap, no per-account quota and no need to know an ID first.
+```
+rg -n -i -e '\b(status|state|step|stage)\b\W{1,4}(req|request|body|input|dto|params)\b' -e '(req|request|body|input|dto|params)\W{1,3}(status|state|is_?paid|paid|approved|verified)\b' -g '!*.md' -g '!*test*' .   # workflow state taken from the client
+```
 
 ## 8. SSRF (API7:2023; A01:2025, A10:2021; CWE-918)
 
@@ -258,6 +326,10 @@ Node: give `http(s).Agent` a `lookup` function that resolves with `{all: true}`,
 
 **Exploit.** An old `/v1/` still routes to handlers without the new auth fix. `beta.`/`staging.` hosts run with production data. Debug endpoints are exposed: `/actuator/*` (`management.endpoints.web.exposure.include=*`), `/debug/pprof`, `/__debug__`, `/graphiql`, `/swagger-ui` with try-it-out against prod, `/.env`, `/phpinfo.php`.
 
+**Names for what you find.** *Shadow API:* a route that exists in code but in no spec, gateway config or doc (test helpers, `/internal/*`, a partner integration nobody remembers). *Zombie API:* a deprecated version or host that is still mounted and still answers. *Documentation drift:* the published spec says a field is read-only or an endpoint needs a scope, and the code does not enforce it. All three come out of the §1a table when you compare it with the spec and the gateway config.
+
+**Also check.** Swagger UI, ReDoc, `/openapi.json`, `/v3/api-docs`, GraphiQL and gRPC reflection served in production for a private API. Gateway stages (`dev`, `test`) that point at production backends. Mobile-only or partner-only endpoints with weaker checks because "only our app calls them". Admin consoles and tools shipped with default credentials (fix-playbooks-platform.md §4). Feature-flagged or commented-out routes that are still registered.
+
 **Fix.** Keep an OpenAPI and route inventory generated from code and diff it against the gateway config. Retire old versions or apply the same middleware. Gate debug tooling on environment.
 ```
 rg -n "exposure\.include|/actuator|pprof|debug_toolbar|DEBUG *= *True|graphiql|playground|swagger|/v1/|/internal/|/test/" .
@@ -269,6 +341,8 @@ rg -n "exposure\.include|/actuator|pprof|debug_toolbar|DEBUG *= *True|graphiql|p
 
 **Fix.** Validate upstream responses against a schema. Encode on output. Use TLS only with verification on (`verify=False` / `rejectUnauthorized:false` is a finding). Do not follow redirects blindly. Set timeouts and size limits. Verify webhook signatures (HMAC with constant-time compare + timestamp tolerance to stop replay).
 
+**Indicators.** A client call with no timeout argument. Redirect following left on for a call that carries an `Authorization` header or API key (some HTTP clients forward credentials to the redirect target; verify for the client in use). The caller's own cookies or bearer token forwarded to a third party. Upstream JSON spread into your own model or database row (`Object.assign(order, upstream)`), or used to build SQL, HTML, shell commands, file paths or the next request's URL. The upstream's status or error text passed back to your user. Retries with no cap or backoff. Third-party secrets read in handlers and logged with the request. Treat the response exactly like a request body from a stranger: same schema validation, same encoding at the sink.
+
 ---
 
 ## 11. GraphQL
@@ -279,8 +353,16 @@ rg -n "exposure\.include|/actuator|pprof|debug_toolbar|DEBUG *= *True|graphiql|p
 - **Authorization gaps:** edges are checked but `node(id:)`/`nodes(ids:)` return any object. Mutations skip checks that REST equivalents have.
 - **Field-level authorization:** the parent object is authorized, but a sensitive field or nested edge is not. Attacker steps: (1) find a type reachable from a public or own-account query, e.g. `post { author { email phone passwordResetToken } }` or `order { customer { orders { ... } } }`; (2) walk the graph from an object they may see into objects or fields they may not; (3) read them, because the nested resolver (or the default field resolver over a full ORM row) never re-checks. Also: DataLoader caches shared across requests leak one user's objects to another.
 - **Schema leakage:** introspection, GraphiQL/Playground, and "Did you mean ...?" field suggestions.
+- **Mutations without authorization:** the REST endpoint for the same action has a role check and the mutation resolver does not, or only `Query` fields pass through the permission layer.
+- **CSRF:** the server accepts operations over GET (`?query=mutation{…}`), or over POST with `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`. A cross-site form can send all of these without a CORS preflight, so with cookie authentication any site can run mutations as the victim.
+- **Subscriptions:** authorization runs once at connect (`connectionParams`) and never at subscribe time or per event; the event filter uses a client argument (`orderUpdated(userId: 5)`); the WebSocket path builds its context differently from HTTP and skips the auth middleware; no Origin check on the socket (§13).
+- **Federation:** a subgraph that can be reached directly exposes `_entities(representations: …)` and `_service { sdl }`. `_entities` fetches any entity by its key and bypasses whatever the router enforces (BOLA); `_service` returns the schema even with introspection off.
+- **Injection in resolvers:** arguments concatenated into SQL or `ORDER BY`, or a `JSON`/custom scalar argument passed as a MongoDB filter (operator injection, §15). GraphQL types check shape, not content.
+- **File uploads (multipart request spec):** the `Upload` scalar makes the endpoint accept `multipart/form-data` (the CSRF problem above) and needs its own file count and size limits; all upload rules apply (web-frontend-and-middleware.md §10).
+- **Error leakage:** stack traces, SQL errors and internal paths in `errors[].extensions`.
+- **Persisted queries mistaken for an allowlist:** *automatic* persisted queries are a cache; any client can still register a new query. Only a build-time list of trusted operations restricts what runs.
 
-**Indicators.** `ApolloServer({` without `validationRules`. `introspection: true` or not gated on env. No `graphql-depth-limit` / cost analysis. A `node` resolver that does `loaders[type].load(id)` with no auth. `includeStacktraceInErrorResponses` true in prod. `allowBatchedHttpRequests: true` (Apollo Server 4; off by default, verify) on a schema with login/OTP mutations.
+**Indicators.** `ApolloServer({` without `validationRules`. `introspection: true` or not gated on env. No `graphql-depth-limit` / cost analysis. A `node` resolver that does `loaders[type].load(id)` with no auth. `includeStacktraceInErrorResponses` true in prod. `allowBatchedHttpRequests: true` (Apollo Server 4; off by default, verify) on a schema with login/OTP mutations. `csrfPrevention: false`, a GET route for the GraphQL endpoint, or a body parser for form or text content in front of it. Subscription resolvers with no check inside `subscribe`. `__resolveReference`/`resolve_reference` with no viewer check, and no network rule or shared secret limiting a subgraph to the router. `graphqlUploadExpress()` without `maxFileSize`/`maxFiles` (verify option names).
 
 **Fix.**
 ```js
@@ -293,19 +375,32 @@ const server = new ApolloServer({
 // node/nodes: authorize after type resolution
 node: async (_, { id }, ctx) => { const obj = await load(id); return policy.canRead(ctx.user, obj) ? obj : null; }
 ```
-Put authorization in the business layer that every resolver calls, not per resolver by hand. For fields: resolve sensitive fields through resolvers that check the viewer (or schema directives/permission layers such as `@auth`/graphql-shield; verify the library), never expose ORM rows directly, and authorize each nested edge as if it were a top-level query. DataLoaders are created per request, keyed by the viewer. Cap operations per request, disable batching for auth mutations, and rate-limit by operation and argument (login attempts per username), not per HTTP request. Disable field suggestions in prod (server-specific; verify the option). Add a timeout of about 10 s. Persisted queries or an operation allowlist for first-party clients is the strongest control. Java: `MaxQueryDepthInstrumentation`, `MaxQueryComplexityInstrumentation`, `NO_INTROSPECTION_FIELD_VISIBILITY`.
+Put authorization in the business layer that every resolver calls, not per resolver by hand. For fields: resolve sensitive fields through resolvers that check the viewer (or schema directives/permission layers such as `@auth`/graphql-shield; verify the library), never expose ORM rows directly, and authorize each nested edge as if it were a top-level query. DataLoaders are created per request, keyed by the viewer. Cap operations per request, disable batching for auth mutations, and rate-limit by operation and argument (login attempts per username), not per HTTP request. Disable field suggestions in prod (server-specific; verify the option). Add a timeout of about 10 s. Persisted queries or an operation allowlist for first-party clients is the strongest control. Mutations accept POST with `application/json` only (keep the server's CSRF prevention on). Authorize subscriptions when the client subscribes and again before each event is sent. Subgraphs accept traffic only from the router and still authorize inside `__resolveReference`. Java: `MaxQueryDepthInstrumentation`, `MaxQueryComplexityInstrumentation`, `NO_INTROSPECTION_FIELD_VISIBILITY`.
 
 ## 12. gRPC
 
 **Exploit.** Server reflection left on in prod maps the API. Auth is applied in a unary interceptor but not the stream interceptor. Internal services are reachable without mTLS. Per-method role checks are missing, so any authenticated caller can invoke admin RPCs.
+- **Metadata trust.** The handler reads `x-user-id`, `x-tenant` or `x-role` from incoming metadata. Metadata is just request headers: any client can set it. Identity must come from a verified token or the mTLS peer certificate, placed in the context by the interceptor.
+- **REST transcoding mismatches (grpc-gateway, Envoy JSON transcoder, ASP.NET JSON transcoding).** Auth is on the HTTP side only while the gRPC port is also reachable, or the other way round. grpc-gateway forwards HTTP headers that start with `Grpc-Metadata-` as plain metadata, so an outside caller can set the very metadata key the service trusts. A field bound both from the URL path and from the JSON body (`/v1/users/{user_id}` with `body: "*"`) may be checked in one place and used from the other (which one wins is tool-specific; verify).
+- **Field masks and unknown fields.** `UpdateUser(user, update_mask)` applies whatever paths the client lists, including `role`. This is mass assignment (§4) in protobuf form.
+- **Plaintext channels.** `insecure` credentials or `usePlaintext()` between services on a shared network: any workload that can reach the port can call and read.
+- **No limits.** No deadline enforced by the server, a raised or unlimited message size, unbounded streams and concurrent calls.
+- **Debug services.** Reflection, channelz and admin services registered in production.
 
-**Indicators.** `reflection.Register(` / `ProtoReflectionService` / `AddGrpcReflection` not gated on env. `grpc.Insecure()`/`insecure.NewCredentials()` on non-loopback. `UnaryInterceptor` without a matching `StreamInterceptor`. No per-method authz map.
+**Indicators.** `reflection.Register(` / `ProtoReflectionService` / `AddGrpcReflection` not gated on env. `grpc.Insecure()`/`insecure.NewCredentials()` on non-loopback. `UnaryInterceptor` without a matching `StreamInterceptor`. No per-method authz map. `metadata.FromIncomingContext` / `invocation_metadata()` / `Metadata.Key` used for identity. `MaxRecvMsgSize`, `max_receive_message_length` or `maxInboundMessageSize` set very high or to "unlimited". A public allowlist of methods matched by prefix or regex instead of the exact `/package.Service/Method` string. Health-check or public methods skipped by `if strings.Contains(info.FullMethod, …)`.
+```
+rg -n -e 'reflection\.Register|ProtoReflectionService|MapGrpcReflectionService|add_insecure_port|insecure\.NewCredentials|grpc\.WithInsecure|usePlaintext\(|FromIncomingContext|invocation_metadata|update_mask|FieldMask|Grpc-Metadata-|WithIncomingHeaderMatcher' .
+```
 
-**Fix.** Deny-by-default interceptors (unary + stream) that map `info.FullMethod` to required permissions and fail closed for unknown methods. Object-level checks inside handlers, as for REST. mTLS between services. Message size limits (`MaxRecvMsgSize`) and deadlines. Reflection only in dev. (gRPC guidance was not researched in depth; verify framework specifics.)
+**Fix.** Deny-by-default interceptors (unary + stream) that map `info.FullMethod` to required permissions and fail closed for unknown methods. Object-level checks inside handlers, as for REST. mTLS between services. Message size limits (`MaxRecvMsgSize`) and deadlines. Reflection only in dev. Behind a transcoding gateway: strip or refuse client-sent metadata headers at the gateway (grpc-gateway: an incoming header matcher that does not pass identity keys; verify the option), keep the gRPC port unreachable from outside, and run the same interceptors for both entry paths. Allowlist field-mask paths per method. Test: for every method in the `.proto`, call it with no credentials and with a low-privilege user; an unlisted method must be refused. (Option names differ per gRPC library; verify framework specifics.)
 
 ## 13. WebSockets
 
 **Exploit.** Cross-site WebSocket hijacking (CSWSH): the handshake is cookie-authenticated with no `Origin` check, so `evil.com` opens a socket as the victim and reads or sends messages. Another pattern: a socket authenticated once, after which every message is trusted (subscribe to `room:other-tenant`, send `{"action":"deleteUser","id":5}`). Messages are injected into HTML.
+- **Token in the URL.** `wss://host/ws?token=<JWT>` (browsers cannot set headers on a WebSocket or `EventSource`) puts a long-lived credential in access logs, proxy logs and browser history.
+- **Handshake-only auth.** The session is checked at connect; the socket then lives for days, past logout, password change, role change and token expiry.
+- **No limits.** No maximum message size (some libraries default to very large frames; verify), no per-connection message rate, no cap on connections per user, compression enabled without a decompressed-size cap.
+- **Server-Sent Events (SSE).** An SSE stream is an ordinary GET, so the browser's cross-origin rules and CORS apply to it (unlike WebSockets, which the same-origin policy does not protect). What goes wrong: token in the query string, a stream authorized once and never again, one stream that carries every tenant's events and is filtered in the client, no cap on open streams per user, a permissive CORS policy with credentials on the stream route.
 
 **Indicators.** `new WebSocketServer({` without `verifyClient`. Socket.IO `cors: { origin: "*" }` or `origin: true` with credentials. `CheckOrigin: func(r *http.Request) bool { return true }` (gorilla). `setAllowedOrigins("*")` (Spring). Message handlers that switch on `msg.type` with no permission check. Channel names built from client input.
 
@@ -315,13 +410,117 @@ upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
     return allowedOrigins[r.Header.Get("Origin")]   // exact match
 }}
 ```
-Authenticate the handshake (session cookie + Origin check, or a short-lived single-use ticket). Authorize **every message** and every subscription against the principal. Validate message schemas. Rate-limit messages per connection. Cap message size. Re-check authorization or drop connections on logout or role change.
+Authenticate the handshake (session cookie + Origin check, or a short-lived single-use ticket). Authorize **every message** and every subscription against the principal. Validate message schemas. Rate-limit messages per connection. Cap message size. Re-check authorization or drop connections on logout or role change. Instead of a token in the URL use a single-use ticket that lives for seconds and is fetched over an authenticated HTTP call, or send the token in the first message; redact the query string in logs either way. SSE: same per-event authorization and per-user stream cap, `Cache-Control: no-store` on the stream.
+
+## 14. API gateways and service-to-service trust (CWE-306/290/436)
+
+A gateway, load balancer or mesh in front of the services does not appear in the application code, so most findings here are `likely` with a question for the developer ("can anything reach this service without passing the gateway?").
+
+**Exploits.**
+1. **Auth only at the gateway.** The service has no authentication of its own and is reachable another way: a public load balancer or NodePort, a second hostname, another pod in the cluster, a VPN user, or an SSRF (§8) in any neighbour. The caller then needs no token at all.
+2. **Trusted identity headers.** The gateway validates the token and adds `X-User-Id`, `X-Tenant-Id`, `X-Roles` or `X-Consumer-Username`; the service believes them. If the gateway does not delete the client's own copy on **every** route, or the service is reachable directly, the attacker simply types the header. Variants: `X_User_Id` with underscores (some stacks map `-` and `_` to the same variable), a duplicate header where the gateway checks the first and the service reads the last, and hop-by-hop abuse: `Connection: close, X-Forwarded-For` asks a proxy to *remove* the named header, so the service sees no client address and falls back to "internal caller".
+3. **Path normalisation mismatch.** The gateway decides on the raw path ("`/admin/*` needs the admin role", "`/public/*` needs nothing"); the service decodes and normalises before routing. Requests to try: `/public/..;/admin/users` (Tomcat and Spring drop the `;…` part), `/public/%2e%2e/admin/users`, `/admin%2fusers`, `//admin/users`, `/ADMIN/users` (case-insensitive routers), `/admin/users/` (trailing slash), `/admin/users.json` (suffix matching), `/admin;x=1/users`, a backslash on Windows hosts. The gateway rule does not match; the service routes to the admin handler. Related: `X-Original-URL` / `X-Rewrite-URL` honoured by some frameworks and rewrite modules replace the path after the gateway matched it.
+4. **Internal and admin APIs on the public listener.** `/internal/*`, `/admin/*`, `/metrics`, `/debug` live in the same app and are "hidden" only because the gateway has no route for them. One catch-all or prefix route exposes them.
+5. **Gateway configuration gaps.** A method or route with no authorizer; a default or stage URL that bypasses the custom domain and its WAF; a `dev` stage wired to production (fix-playbooks-platform.md §20).
+6. **Token not re-checked.** The gateway verifies the signature and the service uses the claims without checking the audience, so a token minted for service A works on service B. Or the gateway forwards tokens unverified on routes marked "public".
+7. **Request smuggling** past the gateway's checks (web-frontend-and-middleware.md §11), and plain HTTP between gateway and services on a shared network.
+
+**Indicators.** A service with no auth middleware and a comment such as "auth handled upstream". Handlers that read identity from headers (grep in "Grep first"). Kubernetes `Service` of type `LoadBalancer`/`NodePort` or an Ingress for a service meant to be internal; no NetworkPolicy. Gateway rules written as path prefixes or regexes. Settings that change how paths are read: nginx `proxy_pass` with or without a URI part, `merge_slashes off`, Envoy `normalize_path` / `merge_slashes` / `path_with_escaped_slashes_action`, Apache `AllowEncodedSlashes`, Spring `setAllowSemicolon(true)` or `setRemoveSemicolonContent(false)`, trailing-slash and case options in the router.
+
+**Fix.** Every service authenticates its caller itself: it verifies the user's token (signature, issuer, audience) or the calling service's mTLS identity, and does its own authorization. Identity headers, if used at all, are stripped and rewritten at the edge for all routes and accepted only over an authenticated channel from the gateway. The network allows traffic to a service only from the gateway (security group, NetworkPolicy, mesh policy). Reject ambiguous paths at the edge with 400 (`..`, `;`, encoded slash or backslash, `%00`, double slash) and make authorization decisions on the route the framework matched, not on a string comparison of the path. Internal and admin APIs listen on a separate port that the gateway cannot reach. Gateway routes are an allowlist.
+
+**Prove it.** Call the service address directly without the gateway → 401. Send a forged `X-User-Id` through the gateway → ignored. Run each path variant above against one protected route → same answer as the plain path.
+
+## 15. Request parsing: method override, content types, duplicate parameters, typed input (CWE-436/235/20)
+
+Two components that read the same request differently is the common root. The gateway, WAF, validator or CSRF check approves one reading; the handler acts on another.
+
+**Method override.** `X-HTTP-Method-Override: DELETE`, `X-HTTP-Method`, `X-Method-Override`, or a `_method=PUT` form or query field, honoured by middleware (Express `method-override`, `Rack::MethodOverride`, Laravel and Symfony `_method`, Spring `HiddenHttpMethodFilter`, ASP.NET `UseHttpMethodOverride`). The gateway, the CORS preflight logic and any method-keyed guard see a POST (or a GET, if the override is honoured there); the application runs a DELETE. Remove the override where no HTML form needs it; otherwise honour it on POST only, and run every method-based check after it.
+
+**Content-type confusion.** An endpoint written for JSON that also accepts:
+- `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`: a cross-site HTML form can send these without a preflight, so a cookie-authenticated JSON API becomes CSRF-able (web-frontend-and-middleware.md §3). Typical causes: `request.get_json(force=True)`, `bodyParser.json({ type: '*/*' })`, a handler that calls `JSON.parse` on a text body, a framework that binds form fields and JSON to the same DTO.
+- XML: content negotiation switches on by itself when an XML library is present (Spring with `jackson-dataformat-xml` or JAXB, ASP.NET `AddXmlSerializerFormatters`, JAX-RS providers). The XML path may allow external entities (XXE, playbook §6) and skips validation written for JSON.
+- A body whose declared type differs from its content, or an unusual charset, so a WAF inspects it as one thing and the app parses another.
+Each endpoint declares the exact types it consumes and answers 415 to the rest. Responses always set `Content-Type` and `X-Content-Type-Options: nosniff`.
+
+**Duplicate parameters and JSON keys.** Query-string cases are in web-frontend-and-middleware.md §14a. API-specific ones: `{"role":"user","role":"admin"}` (one parser keeps the first, another the last); the same field in path, query and body with layers reading different copies (`/users/5?id=6` plus `{"id":7}`; merged bags such as Rails `params`, Laravel `$request->input()`, PHP `$_REQUEST`); numbers above 2^53 that JavaScript rounds, so `9007199254740993` is authorized as one ID and stored as another; keys that differ only in case (Go's `encoding/json` matches case-insensitively). Use one parser, strict mode where it exists (duplicate-key rejection is an opt-in in most libraries; verify), one source per parameter, and string IDs.
+
+**Type juggling and operator injection.** JSON lets the client choose the type of every value:
+- `{"password": {"$ne": null}}` or `?user[$gt]=` reaching a MongoDB filter (playbook §2). The same idea with ORM filter objects: a request object passed as a Prisma/Sequelize/Mongoose `where`, an Elasticsearch query body, a Django `filter(**request.data)`.
+- `{"code": true}` or `{"code": 0}` against a loose comparison (PHP `==`, JavaScript `==`), `{"otp": ["0000","0001", …]}` where one string was expected, `{"id": [1,2,3]}` turning an ORM lookup into an `IN` query, `null` slipping past `if (a !== expected)`, `"1e3"` or `-1` as a quantity.
+Validate against a schema with exact types before the value is used anywhere; reject instead of coercing.
+```
+rg -n -e '\.(where|filter|findMany|findFirst|findAll|find)\(\s*(req\.(body|query)|request\.(data|json|GET|POST)|\*\*request\.)' -e 'filter\(\*\*' .   # request object used as an ORM filter
+```
+
+**Schema validation, request and response.** With no schema each handler checks what its author thought of. Request side: types, lengths, ranges, enums, unknown fields rejected, array length and nesting depth capped. Response side: validate responses against the response schema in tests, so a new column on the entity cannot leak (§4). A spec enforced at the gateway helps only if it is generated from the code or tested against it (§9).
+
+## 16. Webhooks: receiving and sending (CWE-345/294/918)
+
+**Receiving (inbound).** The endpoint is public by design, so the signature is the only authentication. What goes wrong:
+- no signature check, or a check that is skipped when the header is missing, when the secret is not configured, or in a "test mode" that production can reach (fail open);
+- the HMAC is computed over re-serialized JSON instead of the raw bytes, so it never matches and gets disabled; a body parser registered before the route has already consumed the raw body;
+- `==` instead of a constant-time compare;
+- no timestamp check and no event-ID de-duplication, so a captured event can be replayed (a second `payment.succeeded`);
+- a secret in the URL path or query as the only protection; a source-IP allowlist read from `X-Forwarded-For`;
+- one secret for all tenants or connected accounts: tenant A's validly signed event is replayed to the URL that belongs to tenant B. Bind the secret, the endpoint and the account ID in the payload together;
+- acting on the payload instead of re-fetching the object from the provider for anything that moves money.
+Fix and tests: playbook §34, recipe 16.
+
+**Sending (outbound, to customer-supplied URLs).** This is SSRF (§8) with extra parts:
+- the URL is validated when it is saved but not at delivery time (DNS rebinding: the name resolved to a public address then, to `169.254.169.254` now); redirects are followed to internal hosts;
+- the delivery log shows the response body, status or timing to the tenant, which turns a blind SSRF into a readable one and a port scanner;
+- a "send test event" button with no rate limit is a request cannon against third parties;
+- signing secret chosen by the customer, shared across endpoints, shown again after creation, stored in plaintext, or impossible to rotate. Generate it server-side with a CSPRNG, show it once, store it encrypted (it must be readable to sign, so it cannot be hashed), allow two active secrets during rotation;
+- unsigned payloads, or signed without a timestamp, so receivers cannot detect forgery or replay;
+- internal headers, cookies or service tokens attached to the outbound call; tenant-configured custom headers that may set `Host` or authorization for an internal target;
+- events fanned out without a tenant check, or an endpoint URL that can be changed by a low-privilege user and without an audit entry;
+- unbounded retries, or one slow receiver blocking the queue for every tenant.
+Fix and tests: playbook §12, recipe 15.
+
+## 17. Replay, idempotency keys and signed requests (CWE-294/345)
+
+**Idempotency keys** (`Idempotency-Key` on payment, order and transfer calls) stop double execution when done right. What goes wrong:
+- the key is not bound to the caller: user B sends user A's key and receives A's stored response;
+- the key is not bound to the request: the same key with a different body returns the old response, or runs with the new amount;
+- check-then-insert: two parallel requests with the same key both find nothing and both execute. Insert the key under a unique constraint first, then do the work;
+- the key is optional, so the attacker leaves it out; stored responses never expire.
+
+**HMAC request signing** (partner and server-to-server APIs; AWS SigV4 is the well-known example). What goes wrong:
+- the signature covers only the body, so it can be moved to another path, method or host;
+- parts joined without delimiters (`a=1&b=23` signs the same as `a=12&b=3`), or `hash(secret + message)` instead of a real HMAC;
+- canonicalisation differs from parsing: the signature is checked over the raw query string while the app uses the last duplicate parameter, or over parsed-and-re-serialized JSON;
+- no timestamp, a window of hours, or no nonce store inside the window, so a captured request can be replayed;
+- `==` comparison; the algorithm taken from a request header; the same key for every tenant; the signing secret also sent in the request.
+Sign method, host, path, sorted query, the signed header names and values, a body hash and a timestamp, with clear separators. Verify over the raw bytes before parsing. Accept a few minutes of clock skew and remember each (key ID, nonce or signature) inside that window. Compare in constant time. Fix and tests: playbook §62, recipe 33.
+```
+rg -n -i -e 'idempotency[-_]?key' -e 'createHmac|hmac\.new\(|Hmac(SHA|Sha)(1|256|512)|hash_hmac|OpenSSL::HMAC|hmac\.New\(' -e '(signature|sig|digest|hmac)\w*\s*(===?|!==?)\s' .   # keys and signatures: bound to caller and request? compared in constant time?
+```
+
+## 18. SOAP and XML APIs (CWE-611/347)
+
+- **XXE and entity expansion** in the SOAP envelope or any XML body (fix: the parser settings in the `lang-*.md` file, playbook §6).
+- **WSDL exposed** (`?wsdl`, `?singleWsdl`): it lists every operation, including admin ones. Add each operation to the §1a table.
+- **SOAPAction spoofing:** the gateway or filter authorizes by the `SOAPAction` HTTP header while the service dispatches on the first element of the body. The header says `getStatus`, the body says `deleteUser`.
+- **WS-Security signature wrapping:** the signature is valid for the element it references by ID, but the application reads a different element that the attacker added (the same flaw exists in SAML). Use a maintained WS-Security stack with strict settings, process only the element the signature check returned, reject duplicate IDs, validate against the schema, require the signature to cover Body and Timestamp, and keep a replay cache for timestamps and nonces.
+- **Plaintext `UsernameToken`** without TLS; **WS-Addressing** `ReplyTo`/`FaultTo` pointing the server at an internal URL (SSRF, §8); XPath built from input; external `schemaLocation` or XInclude fetched by the parser.
+SOAP guidance here is brief; verify framework specifics before giving exact settings.
+
+## 19. LLM and agent endpoints as APIs
+
+An endpoint that calls a model is the most expensive route in the table, and one that lets a model call tools is an API client you do not fully control. Detail is in llm-and-ai-apps.md (§4 tools, §8 cost, §10 MCP); the API-side checks are:
+- **Cost-based denial of service ("denial of wallet").** A request-count limit is not enough: one request can carry a huge prompt, ask for the maximum output, or start a tool loop. Check for input size caps, `max_tokens`, a per-user and per-tenant token or spend budget checked before each model call, a cap on concurrent streams, and step limits on agent loops (playbook §50).
+- **Pass-through parameters.** `model`, `system`, `tools`, `max_tokens` or `temperature` taken from the request body and forwarded to the provider: the caller picks the most expensive model or replaces the system prompt. Allowlist them server-side.
+- **Tool-call APIs.** Every tool or MCP method a model can call gets a row in the §1a table. It authenticates the *end user* (not just the agent's service identity) and does its own object-level and role checks on arguments the model supplied (playbooks §41, §49).
+- **Provider key in the client.** A model-provider API key in a browser bundle or mobile app: move the call behind your own endpoint.
+- **Streaming responses** follow §13 (SSE limits and re-authorization).
 
 ---
 
 ## Checklist
 
 - [ ] Route inventory built from code (REST, GraphQL incl. `node`, gRPC, WS, webhooks, server actions, jobs)
+- [ ] API inventory table (§1a) filled: one row per operation with auth, role check, ownership check, body fields, rate limit and version; no row = not reviewed; table compared with the spec and gateway config (shadow, zombie, drift)
 - [ ] Every route has authentication **and** an explicit authorization policy; deny by default; CI guard for routes without a policy
 - [ ] Principal comes only from the verified session or token, never from body, query or header
 - [ ] Every object access by ID carries an owner/tenant predicate or a policy check, on every HTTP method, nested resource and bulk/export/search path
@@ -338,4 +537,16 @@ Authenticate the handshake (session cookie + Origin check, or a short-lived sing
 - [ ] GraphQL: depth/cost/amount limits, batching limits (off for auth), introspection/GraphiQL/suggestions off in prod, authz in the business layer incl. `node`/`nodes`, sensitive fields and nested edges; per-request DataLoaders
 - [ ] gRPC: unary + stream interceptors deny by default, reflection off in prod, mTLS, size limits and deadlines
 - [ ] WebSockets: exact Origin check, authenticated handshake, per-message and per-subscription authorization, size and rate limits
+- [ ] REST shapes checked for every resource: nested IDs, bulk/batch, include/expand/fields/sort/filter, second lookup paths; every verb incl. HEAD and unlisted methods; method-override headers off or POST-only
+- [ ] Rate limits survive a spoofed `X-Forwarded-For`, path variants, aliases/batches/arrays, many instances and a limiter-store outage; server, request and DB time limits set
+- [ ] Business flows: prices and state computed server-side, steps cannot be skipped, coupons unique per use, no exists/does-not-exist oracle, list endpoints capped per account
+- [ ] Services authenticate callers themselves; identity headers stripped at the edge; services unreachable around the gateway; ambiguous paths (`..;/`, encoded slash, double slash) rejected and tested
+- [ ] Each endpoint accepts only its declared content types (415 otherwise); one parser, exact types, unknown fields rejected; responses validated against the response schema in tests
+- [ ] GraphQL extras: no GET/form mutations with cookie auth, subscriptions authorized at subscribe and per event, subgraphs (`_entities`, `_service`) reachable only from the router, upload limits, automatic persisted queries not treated as an allowlist
+- [ ] gRPC extras: identity never from client metadata, transcoding gateway cannot inject metadata, field-mask paths allowlisted, plaintext only on loopback
+- [ ] WebSocket/SSE extras: no long-lived token in the URL, sessions re-checked on long connections, per-user connection caps
+- [ ] Webhooks in: raw-body signature, constant-time compare, timestamp, event-ID de-duplication, fail closed when the secret is missing, secret bound to tenant. Webhooks out: SSRF guard at delivery time, no redirects, response not shown raw, per-endpoint secret shown once, bounded retries
+- [ ] Idempotency keys bound to caller and request hash under a unique constraint; signed requests cover method, path, query, body hash and timestamp, with a replay window
+- [ ] SOAP/XML: XXE off, WSDL operations in the inventory, dispatch and authorization use the same operation name, signature wrapping tested
+- [ ] LLM endpoints: token/spend budgets per user and tenant, pass-through parameters allowlisted, every tool call authorized as an API call
 - [ ] Two-user / two-tenant regression tests written for each fixed finding

@@ -20,6 +20,13 @@ rg -n 'Math\.random|random\.random|uuid1|\brand\(' .                            
 rg -n -i 'create_session|login\(user|req\.login\(|session\[.?user_?id|signIn\(' .   # §3 every login path must enforce MFA
 rg -n -i -e 'use_trans_sid|use_only_cookies|use_strict_mode|session_regenerate_id|session_id\(' -e 'changeSessionId|sessionFixation|migrateSession|request\.session\.cycle_key|reset_session|session\.regenerate' .   # §8 session fixation: every login path must rotate the session id
 rg -n -i -e 'reset[_-]?(token|code)' -e 'otp|verification[_-]?code' .   # check entropy (CSPRNG >= 128 bits or rate-limited short codes), expiry, single use, not logged/in URL
+rg -n -i -e '[?&](access_?token|id_?token|refresh_?token|jwt|api_?key|apikey|client_secret)=' -e '(query|args|GET|searchParams|getParameter)\W{1,8}(access_?token|id_?token|jwt|api_?key|apikey)\b' .   # §6, §9 tokens and keys carried in URLs (logs, history, Referer)
+rg -n -e '\bjwk\b|\bx5c\b|getKey\(header|header\.(kid|alg|jwk|jku)|header\[["\x27](kid|alg|jwk|jku|x5u)' .   # §6 key or algorithm chosen from the token header
+rg -n -i -e 'device_code|device_authorization|grant-type:device_code|grant_type=refresh_token|refresh_?token|offline_access|client_secret|registration_endpoint' -g '!*.md' -g '!*lock*' .   # §7 device flow, refresh-token handling, client secrets (a client_secret in browser or mobile code is a finding)
+rg -n -i -e 'scopes?\W{1,6}(includes|contains|indexOf|startsWith|match)\b' -e 'hasAuthority\(|hasScope|RequireScope|RequiredScope|required_scopes|SecurityScopes|TokenHasScope|RequireClaim\(["\x27]scope' .   # §7 scope checks: on every endpoint? exact match, not substring?
+rg -n -i -e '(api_?key|apikey|x-api-key|access_?key)\w*["\x27\])]*\s*(===?|!==?)\s' -e '(NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_\w*(SECRET|TOKEN|PRIVATE|PASSWORD)' .   # §9 key compared with == (store a hash, compare in constant time); secrets in env names that ship to the browser
+rg -n -i -e 'VerifyClientCertIfGiven|RequestClientCert|ClientAuth\w*\s*[:=]|ssl_verify_client|client-auth|requestCert|x-forwarded-client-cert|x-ssl-client|x-client-(cert|dn|verify)|ssl_client_(s_dn|verify)' .   # §9a mTLS: is the client certificate required and the caller identity checked, or is a header trusted?
+rg -n -i -e 'cookies?\W{1,8}\w*(access_?token|jwt|bearer)' -e '(access_?token|jwt)\w*\W{1,4}(req|request)\.cookies' .   # §9c a token read from a cookie is cookie authentication: CSRF rules apply
 ```
 
 Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/613/640; ASVS `v5.0.0-` V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
@@ -138,6 +145,7 @@ rg -n -i "reset.*(token|code).*(random\(|uuid1|time\(|Date\.now|md5)" .
 - Weak or default HMAC secrets (`secret`, `changeme`) cracked offline with hashcat. Human-memorable passwords MUST NOT be HMAC keys (§3.5).
 - Cross-JWT confusion: an ID token or email-verification JWT accepted as an access token. Fix with `typ` (§3.11–3.12).
 - No revocation: stolen long-lived JWTs stay valid. Sensitive data in the (merely base64) payload.
+- **Token in a URL** (`?token=`, `?access_token=`, `?jwt=`, a download or WebSocket link): it is written to access logs, proxy logs, browser history and the `Referer` header of the next request. Tokens travel in the `Authorization` header or an HttpOnly cookie. Where a URL is unavoidable (file download, WebSocket handshake) use a separate single-use value that lives for seconds.
 
 **Indicators.**
 ```
@@ -178,6 +186,12 @@ Ignore `jku`/`x5u`/`jwk` headers unless matched against an allowlist. HMAC keys:
 - **Mix-up attack:** a client using several AS is tricked into sending a code to the wrong AS.
 - **ID token misuse:** `nonce`, `aud`, `iss` or signature not validated. Accepting an ID token as API auth. Trusting an unverified `email` claim to link accounts (account takeover via an IdP that doesn't verify email).
 - Long-lived bearer refresh tokens in public clients with no rotation, so a stolen token gives indefinite access.
+- **Refresh without reuse detection:** rotation exists, but presenting an already-used refresh token is not treated as theft (the whole token family should be revoked). Refresh tokens not bound to the client that received them, or still valid after logout and password change.
+- **Scope escalation:** the authorization server grants whatever `scope` the request names without checking what this client may ask for and what the user approved; a refresh request may ask for more than the original grant; the resource server checks that the token is valid but not that it carries the scope this endpoint needs; scopes matched by substring (`scope.includes("admin")` also matches `read:nonadmin`).
+- **Code or token leaked through `Referer`, history or logs:** the callback page keeps `?code=…` in the address bar while it loads third-party scripts or links out. Codes must be single-use and short-lived, the callback should redirect straight away, and callback pages send `Referrer-Policy: no-referrer`.
+- **Client secret in a public client:** a `client_secret` inside a single-page app bundle, a mobile binary or a desktop app can be extracted. Such clients are public: PKCE, no secret.
+- **Device-code phishing (RFC 8628):** the attacker starts a device flow, sends the victim the real verification link and user code ("enter this code to join the call"), the victim approves on the genuine sign-in page, and the attacker's polling request receives tokens for the victim's account. No code bug is needed on the victim's side.
+- **Authorization-server gaps (when you issue tokens yourself):** a code not bound to the client, redirect URI and PKCE challenge it was issued for; a code accepted twice; `redirect_uri` not compared again at the token endpoint; open dynamic client registration that accepts any redirect URI or fetches `jwks_uri`/`logo_uri` from the caller (SSRF).
 
 **Indicators.**
 ```
@@ -194,6 +208,8 @@ Look for callbacks that never compare `state` with the value stored in the sessi
 - Refresh tokens for public clients: **sender-constrained (DPoP RFC 9449 / mTLS RFC 8705) or rotated** with reuse detection, which revokes the family on replay. Access tokens audience-restricted; resource servers reject tokens not meant for them. Never put access tokens in URLs.
 - Client authentication: prefer `private_key_jwt` or mTLS over shared secrets. Keep client secrets out of SPAs and mobile apps.
 - Only link accounts on `email_verified=true` from a trusted IdP, keyed on `(iss, sub)`, not on email.
+- Scopes: the authorization server issues at most the intersection of requested, client-allowed and user-approved scopes, and never widens on refresh. Every resource-server endpoint names the scope it needs and compares whole scope tokens (split on spaces), not substrings.
+- Device flow: offer it only to clients that need it. The approval page shows which application, from where, and for which scopes, and asks for an explicit confirmation. Short code lifetime, rate-limited user-code entry, polling bound to the device code. If your app does not use the device flow, ask whether it is disabled at the identity provider.
 ```python
 # FIXED callback sketch
 if not hmac.compare_digest(request.args["state"], session.pop("oauth_state", "")): abort(400)
@@ -243,6 +259,40 @@ Django: `SESSION_COOKIE_SECURE=True`, `SESSION_COOKIE_HTTPONLY=True`, `SESSION_C
 
 Hardcoded keys (`api_key = "sk_live_..."`) belong to the secrets workflow in secrets-management.md: rotate first, never echo the value. Store API keys hashed (SHA-256 is fine for high-entropy keys) with a visible prefix for lookup. Scope them to least privilege, make them expiring and revocable, and compare in constant time. Never accept keys in query strings (they get logged).
 
+**Exploits and what to look for.**
+- **Key in the query string** (`?api_key=`): logged by every proxy, CDN and analytics tool on the path, kept in browser history, sent in `Referer`.
+- **Stored unhashed:** a database leak, a backup or a support tool then hands out every customer's working key. A dashboard that can show a key again is storing it in a readable form.
+- **Compared with `==`** against a stored plaintext value: a timing side channel, and a sign that the key is not hashed. Looking up the SHA-256 of the presented key avoids both.
+- **No scope:** one key does everything the account can, so a key made for a read-only integration can delete data. **No expiry and no rotation path:** only one key can be active, so replacing it means downtime and nobody does it.
+- **Leaked:** in request logs (headers or URLs dumped), error messages, analytics events, front-end bundles (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_` variables are shipped to the browser), mobile binaries, example files and public repos.
+- **Key outlives the person:** created by a user who was later removed or demoted, still valid with the old rights. Key auth that skips checks the session path has (disabled account, tenant suspension, IP restrictions).
+- **Key as identity for the wrong thing:** a key that identifies an application is accepted as proof of which *user* is calling, with the user ID taken from the request.
+Fix: playbook §52, recipe 9.
+
+## 9a. Service-to-service trust and mTLS
+
+**Exploits.** "It is on the internal network" used as authentication: anything that gets a foothold there (a compromised pod, an SSRF, a VPN user) can call every internal API. One static secret shared by all services. mTLS that does not do what the team thinks:
+- the server asks for a client certificate but does not require one (`tls.VerifyClientCertIfGiven`, `tls.RequestClientCert`, nginx `ssl_verify_client optional`, Java `clientAuth=want`);
+- the chain is verified but not the identity: any certificate from the internal CA may call any API. The server must check *which* service the certificate names (SAN / SPIFFE ID) against an allowlist per endpoint;
+- TLS ends at a proxy or sidecar and the application trusts `X-Forwarded-Client-Cert`, `X-SSL-Client-DN` or similar from whoever sends it;
+- the calling side turns verification off (`InsecureSkipVerify`, `verify=False`), so it will talk to an impostor.
+Service tokens (OAuth client credentials) accepted without an audience check, so a token for service A works on service B. Long-lived service tokens in config. **Lost user context (confused deputy):** service B receives a call from trusted service A and performs it with its own full rights, with no idea which end user asked; object-level checks vanish in between. Pass the verified end-user identity along (the user's token, or a token exchange per RFC 8693) and check it again in B.
+
+**Fix.** One credential per calling service, short-lived where the platform allows (workload identity, mesh-issued certificates, client-credentials tokens with `aud`). Require and verify the client certificate, then authorize by its identity. Accept forwarded-certificate headers only from the proxy, over a channel nobody else can use. Gateway-level detail: access-control-and-apis.md §14.
+
+## 9b. Signed requests (HMAC)
+
+Partner and server-to-server APIs often sign each request with a shared secret instead of sending the secret. The usual mistakes (signature covers only the body, ambiguous concatenation, canonical form different from what the app parses, no timestamp or nonce so requests can be replayed, `==` comparison) and the fix are in access-control-and-apis.md §17 and playbook §62.
+
+## 9c. Session vs token confusion
+
+An API that accepts both a session cookie and a bearer token has two front doors, and they rarely have the same locks.
+- **CSRF skipped for "API" routes** because "the API uses tokens", while the session cookie still authenticates there. Any route a cookie can authenticate needs CSRF protection (web-frontend-and-middleware.md §3). A JWT kept in a cookie is cookie authentication.
+- **Different checks per path:** MFA, "account disabled", tenant suspension or fresh role lookup enforced for sessions but not for tokens or API keys (or the reverse).
+- **Wrong token type accepted:** an ID token, a refresh token, or an email-verification or password-reset JWT signed with the same key is accepted as an access token (§6: check `typ`, `aud`, and use a separate key or audience per purpose).
+- **Logout and password change** end the session but not the tokens and API keys issued from it.
+**Fix.** One authentication function that returns one principal object and records how the caller authenticated. Each route group declares which credential types it accepts. CSRF checks run whenever the principal came from a cookie. Revocation covers every credential type.
+
 ---
 
 ## Checklist
@@ -259,4 +309,8 @@ Hardcoded keys (`api_key = "sk_live_..."`) belong to the secrets workflow in sec
 - [ ] OAuth: code + PKCE S256, exact redirect_uri, no implicit/ROPC, `state` and `nonce` validated, `iss` checked (mix-up), refresh tokens rotated or sender-constrained, audience-restricted access tokens, account linking on `(iss, sub)`
 - [ ] Session ID rotated on login, privilege change, MFA and password change; all other sessions and refresh tokens revoked on password change/reset; server-side logout; idle + absolute timeouts
 - [ ] Cookies: `__Host-` prefix, Secure, HttpOnly, SameSite=Strict/Lax, Path=/, no Domain; flags on by default, never switched on only by an environment/debug value
+- [ ] OAuth scopes: issued as requested ∩ client-allowed ∩ user-approved, never widened on refresh, checked per endpoint by exact match; refresh-token reuse revokes the family; device flow off unless needed, approval page names the client; no client secret in SPA or mobile code
+- [ ] API keys: header only, stored hashed, scoped, expiring, rotatable with overlap, revoked with their owner, absent from logs and client bundles
+- [ ] Service-to-service: per-service credentials, client certificate required and its identity authorized, forwarded-cert headers trusted only from the proxy, audience checked, end-user identity carried through
+- [ ] Mixed cookie and token auth: CSRF on every cookie-authenticated route, same account checks on both paths, token types not interchangeable, revocation covers sessions, tokens and keys
 - [ ] Auth failures, lockouts, MFA changes and password resets logged (without secrets) and alerted on
