@@ -37,7 +37,7 @@
       "required": ["id", "title", "severity", "status"],
       "properties": {
         "id": { "type": "string", "minLength": 1, "description": "Stable across re-audits, unique within the file." },
-        "fingerprint": { "type": "string" },
+        "fingerprint": { "type": "string", "description": "First 16 hex characters of sha256(\"<CWE>|<path>|<symbol>\"); unique within the file (findings-lifecycle.md, Stable IDs)." },
         "title": { "type": "string", "minLength": 1 },
         "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
         "confidence": { "enum": ["confirmed", "likely", "possible"] },
@@ -60,6 +60,7 @@
         "fix": {
           "type": "object",
           "properties": {
+            "summary": { "type": "string", "description": "One or two sentences in plain words: what the fix changed (the new control and where it sits). Not the test and not how it was proven." },
             "commit": { "type": "string" },
             "pr": { "type": "string" },
             "test": { "type": "string" },
@@ -78,6 +79,8 @@
             "justification": { "type": "string" }
           }
         },
+        "planned_test": { "type": "string", "description": "Optional. For an open finding: one line describing the test that will prove the fix (the Proof column of FIX_PLAN.md)." },
+        "group": { "type": "string", "description": "Optional. Name of the root-cause group this finding is written up under in the report." },
         "ticket": { "type": "string" },
         "due": { "$ref": "#/$defs/date" },
         "next_review": { "$ref": "#/$defs/date" },

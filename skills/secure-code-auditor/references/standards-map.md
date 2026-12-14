@@ -154,6 +154,8 @@ Short names: **AC** = access-control-and-apis.md, **AUTHN** = authn-sessions-tok
 | Verbose errors; tokens and PII in logs; TLS/HSTS; default credentials | WEB §16, §5 | PB §27, §28; PLAT §4, §21 | R21, R28 |
 | Mobile-only APIs relying on client checks; certificate pinning assumptions | mobile-apps.md §3, §11; AC §9 | PB §14, §33 | R27 |
 | LLM and agent endpoints (cost-based DoS, tool-call APIs) | AC §19; llm-and-ai-apps.md §4, §8 | PB §49, §50 | R26 |
+| Agent-to-agent (A2A) task endpoints; MCP client sampling and token stores; model caches, guardrails, plugins | llm-and-ai-apps.md §10, §12, §13 | PB §63, §42, §65, §66, §70 | R26 |
+| Home-made signed links (expiry or object outside the signature) | AC §5a | PB §62 | — |
 
 ---
 
@@ -344,6 +346,13 @@ Every ID and level below was checked against the official ASVS 5.0.0 export. Par
 | CSV / formula injection in exports | V1 Encoding and Sanitization, V1.2 (exact ID not verified here) | n/a | Cite `ASVS v5.0.0 V1.2`; cells starting with `=`, `+`, `-`, `@`, tab or CR must be neutralised. Lead with CWE-1236 |
 | CI/CD pipeline findings (untrusted PR code with secrets, script injection, unpinned actions, over-privileged token) | V15 Secure Coding and Architecture (no exact requirement) | n/a | ASVS is an application standard: lead with `CICD-SEC-<n>` and the CWE; nearest `v5.0.0-15.2.4` (L3) only for dependency or action sources |
 | Hard-coded fallback secret (`env or 'changeme'`) | `v5.0.0-13.3.1` | L2 | Same requirement as secrets in source; add CWE-1188 |
+| Agent and LLM findings (tools, MCP, memory, approvals, agent-to-agent endpoints, plugins, guardrails, model caches) | ASVS 5.0.0 has no requirements written for LLM features | n/a | Cite the row of the web class the weakness comes down to (a tool or endpoint without its own check: the BFLA, BOLA or tenant-isolation row; an unauthenticated agent endpoint: the "Missing authentication" row; code or command execution through a tool or plugin: the `eval` or OS command row; outbound fetch: the SSRF row; rendering: the XSS rows) and lead with the LLM Top 10 IDs of both editions and the CWE |
+| Dynamic dispatch on a name chosen by a user or a model (unsafe reflection) | V1 Encoding and Sanitization (no exact requirement) | n/a | Nearest: `v5.0.0-1.3.2` (L1, dynamic code execution avoided). Lead with CWE-470 |
+| Argument injection (a value read as a command-line option) | `v5.0.0-1.2.5` | L1 | Same requirement as OS command injection; add CWE-88 |
+| Untrusted search path or environment for a child process (`PATH`, `HOME`, working directory) | V15 Secure Coding and Architecture (no exact requirement) | n/a | Cite `ASVS v5.0.0 V15`; lead with CWE-426/CWE-427 |
+| Audit log that the application, a tenant or an agent can change or delete | V16 Security Logging and Error Handling (exact ID not verified here) | n/a | Cite `ASVS v5.0.0 V16` (protection of logs); lead with A09:2025 and CWE-862 for the missing restriction |
+| API inventory gaps: undocumented (shadow) routes, old versions still mounted, spec drift | V4 API and Web Service / V13 Configuration (no exact requirement) | n/a | Lead with API9:2023 and the CWE of the missing check on that route (CWE-306/862); cite `ASVS v5.0.0 V13` for exposed endpoints that should not exist |
+| Signed link or request where a value the server acts on is outside the signature | V11 Cryptography (no exact requirement) | n/a | Cite the chapter; lead with CWE-345/CWE-347 (playbook §62) |
 
 For anything not in this table, cite the chapter and section (for example `ASVS v5.0.0 V10.4 OAuth Authorization Server`), not a guessed requirement number. Requirements whose text says "documentation defines" (V2.1, V6.1, V7.1, V8.1, V11.1, V13.1, V15.1, V16.1) stay "Manual verification needed".
 

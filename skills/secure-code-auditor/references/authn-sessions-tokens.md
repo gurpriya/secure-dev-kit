@@ -5,16 +5,18 @@
 ## Grep first (run from the repo root; confirm each hit in the section named)
 ```bash
 rg -n -i "md5\(|sha1\(|hashlib\.(md5|sha1|sha256)\(|createHash\(['\"](md5|sha1|sha256)|gensalt\( *(rounds *= *)?[4-9]\b|pbkdf2.*iterations?[ =:]+[0-9]{1,5}\b" .   # §1 weak hashing
-rg -n -i 'pass\w*\s*[!=]==?' .                                                    # §1 non-constant-time / plaintext compare
+rg -n -i '(\b|_)pass\w*\s*[!=]==?' .                                             # §1 non-constant-time / plaintext compare (the word boundary keeps `testsPassed ===` out)
 rg -n -i "(secret|key|token|password)\w*\s*=\s*(process\.env|os\.environ\.get|os\.getenv)[^\n]*(\|\||,|\?\?)\s*['\"][^'\"]+['\"]" .   # §6 fallback secrets
 rg -n -i "(jwt|token)_?secret *[:=] *['\"][^'\"]{0,31}['\"]" .                  # §6 short/hard-coded HMAC secret
 rg -n 'jwt\.decode\(\s*\w+\s*\)|verify_signature.?: *False|algorithms *= *\[.*none|ignoreExpiration|parseUnverified|decodeUnverified|\bjku\b|\bx5u\b' .
 rg -n 'jwt\.verify\(\s*[^,()]+,\s*[^,()]+\)' .                                    # §6 no options: alg/aud/iss not pinned
 rg -n -i "(local|session)Storage\.setItem\(['\"][^'\"]*(token|jwt|access|refresh|session)" .   # §6 tokens in web storage
 rg -n 'response_type=token|grant_type=password|code_challenge_method=plain|redirect_uri.*(startsWith|startswith|includes|contains)' .   # §7
+rg -n -g '!*.md' -g '!*lock*' -e '/authorize\b|/oauth2?/|redirect_uris?\b|code_challenge|registration_endpoint|\bclient_id\b' .   # §7 locator: does the repo ACT AS an OAuth authorization server (its own /authorize, /token, client registration)? Then check by reading: exact redirect_uri match against the registered list, PKCE required, a consent step per client, who may register clients. A missing check has no pattern
 rg -n -i 'httpOnly *[:=] *false|secure *[:=] *false|SESSION_COOKIE_(SECURE|HTTPONLY) *= *False|sessionFixation\(\)\.none|jsessionid' .   # §8
 rg -n '\.cookie\(|set_cookie\(|setcookie\(|new Cookie\(|Cookies\.Append\(' . | rg -v -i 'httponly'   # §8 single-line cookies without HttpOnly
-rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|settings)' -e '(secure|httponly)\s*["\x27]?\s*(if|\?|&&)\s' -e '\b(if|unless)\b[^\n]{0,80}(env|debug|prod)[^\n]{0,80}(secure|httponly)' .   # §8 cookie flag that depends on an environment, debug or config value: what is the default when the value is missing?
+rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|settings)' -e '(secure|httponly)\s*["\x27]?\s*(if|\?|&&)\s' -e '\b(if|unless)\b[^\n]{0,80}(env|debug|prod)[^\n]{0,80}(secure|httponly)' -e 'secure\w*\s*\?' .   # §8 cookie flag that depends on an environment, debug or config value (`config.secureCookies ? … : …`): what is the default when the value is missing?
+rg -n -i -e 'setHeader\(\s*["\x27]set-cookie|["\x27]set-cookie["\x27]\s*[,:\]]|samesite=none' .   # §8 cookies written by hand as a header string (Node core http, WSGI, Go net/http): read the string for HttpOnly, Secure, SameSite; SameSite=None makes it a cross-site cookie (CSRF, CORS)
 rg -n 'req\.headers\.host|request\.get_host\(\)|HTTP_HOST|X-Forwarded-Host' .      # §5 links built from Host
 rg -n 'Math\.random|random\.random|uuid1|\brand\(' .                                # §5/§8 predictable tokens
 rg -n -i 'create_session|login\(user|req\.login\(|session\[.?user_?id|signIn\(' .   # §3 every login path must enforce MFA

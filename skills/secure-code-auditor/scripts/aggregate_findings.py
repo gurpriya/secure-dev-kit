@@ -14,7 +14,7 @@ Each <path> can be:
 Validates each file against schemas/findings.schema.json. If the `jsonschema`
 package is installed it is used for the structural checks; otherwise an
 equivalent built-in validator runs (standard library only). Date and
-date-time formats, duplicate IDs and file-level sanity checks always use the
+date-time formats, duplicate IDs and fingerprints, and file-level sanity checks always use the
 built-in code, so results do not depend on optional format-checker packages.
 
 Applications are keyed by their repository (normalised) when `app.repo` is
@@ -225,7 +225,7 @@ def builtin_structural(doc: object) -> list[str]:
         if "confidence" in f and f["confidence"] not in CONFIDENCES:
             errs.append(f"{where}: unknown confidence {f['confidence']!r}")
         for k in ("fingerprint", "category", "status_reason", "action_owner", "ticket",
-                  "due", "next_review", "first_seen", "last_seen"):
+                  "planned_test", "group", "due", "next_review", "first_seen", "last_seen"):
             if k in f and not _is_str(f[k]):
                 errs.append(f"{where}: {k} must be a string")
         for k in ("cwe", "asvs", "compliance", "compensating_controls"):
@@ -248,7 +248,7 @@ def builtin_structural(doc: object) -> list[str]:
             if not isinstance(fix, dict):
                 errs.append(f"{where}: fix must be an object")
             else:
-                for k in ("commit", "pr", "test", "verification", "check"):
+                for k in ("summary", "commit", "pr", "test", "verification", "check"):
                     if k in fix and not _is_str(fix[k]):
                         errs.append(f"{where}: fix.{k} must be a string")
                 if "files" in fix and not _str_list(fix["files"]):
@@ -329,6 +329,7 @@ def format_and_semantic_checks(doc: object) -> list[str]:
     if not isinstance(findings, list):
         return errs
     seen: set[str] = set()
+    seen_fp: dict[str, str] = {}
     for i, f in enumerate(findings):
         if not isinstance(f, dict):
             continue
@@ -338,6 +339,15 @@ def format_and_semantic_checks(doc: object) -> list[str]:
             if fid in seen:
                 errs.append(f"{where}: duplicate id")
             seen.add(fid)
+        # Two findings with one fingerprint cannot be told apart on a re-audit
+        # (findings-lifecycle.md, "Stable IDs"): the symbol is too coarse.
+        fp = f.get("fingerprint")
+        if _is_str(fp) and fp:
+            if fp in seen_fp:
+                errs.append(f"{where}: duplicate fingerprint {fp!r} (also on {seen_fp[fp]}); "
+                            "make the symbol more specific or merge the two findings")
+            else:
+                seen_fp[fp] = fid if isinstance(fid, str) else f"findings[{i}]"
         for k in ("due", "next_review", "first_seen", "last_seen"):
             if _is_str(f.get(k)) and not is_date(f[k]):
                 errs.append(f"{where}: {k} {f[k]!r} is not a date (YYYY-MM-DD)")

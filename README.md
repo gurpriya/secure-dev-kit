@@ -46,6 +46,7 @@ For developers without a security team, the skill also has modes that cover the 
 Each run writes to the app repo:
 
 - `security-audit/SECURITY_AUDIT_<YYYY-MM-DD>.md`: the human-readable report (tied to the commit, lists the tools used, and has a coverage section saying what was and wasn't checked).
+- `security-audit/TABLES_<YYYY-MM-DD>.md`: the evidence tables the report links to (every API operation with its checks; for AI apps, every model-callable tool and every route text takes into a prompt).
 - `security-audit/FIX_PLAN.md`: the worklist for developers. First the actions only a person can do (rotate a key, change a cloud setting) with exact steps and how to confirm; then code fixes in order with who does each and the test that proves it (effort and what could break are in the report's developer brief); then anything that needs a decision. Every finding in the report also has a short "developer brief" in plain words.
 - `security-audit/findings.json`: one record per finding with status and evidence. Re-running the audit updates this file instead of replacing it.
 

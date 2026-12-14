@@ -132,6 +132,19 @@ class ValidatorModes:
     def test_duplicate_ids(self):
         self.assertInvalid(base_doc(findings=[finding(1), finding(1)]), "duplicate id")
 
+    def test_duplicate_fingerprints(self):
+        self.assertInvalid(base_doc(findings=[finding(1, fingerprint="aa11"), finding(2, fingerprint="aa11")]),
+                           "duplicate fingerprint")
+        self.assertValid(base_doc(findings=[finding(1, fingerprint="aa11"), finding(2, fingerprint="bb22"),
+                                            finding(3), finding(4, fingerprint="")]))
+        self.assertInvalid(base_doc(findings=[finding(1, fingerprint=["x"]), finding(2, fingerprint=["x"])]))
+
+    def test_planned_test_and_group(self):
+        self.assertValid(base_doc(findings=[finding(1, planned_test="viewer of A requests run of B -> 404",
+                                                    group="tools-without-tenant-check")]))
+        self.assertInvalid(base_doc(findings=[finding(1, planned_test=3)]))
+        self.assertInvalid(base_doc(findings=[finding(1, group=["a"])]))
+
     def test_unhashable_id_does_not_crash(self):
         self.assertInvalid(base_doc(findings=[finding(id=["x"]), finding(id={"a": 1})]))
 
@@ -208,6 +221,12 @@ class ValidatorModes:
         self.assertValid(base_doc(findings=[ok]))
         self.assertInvalid(base_doc(findings=[finding(fix={"files": "a.py"})]))
         self.assertInvalid(base_doc(findings=[finding(fix={"check": 1})]))
+
+    def test_fix_summary(self):
+        ok = finding(fix={"summary": "Lookup is scoped to the caller's tenant.", "commit": "abc1234", "test": "t::x"})
+        self.assertValid(base_doc(findings=[ok]))
+        self.assertInvalid(base_doc(findings=[finding(fix={"summary": ["not", "a", "string"]})]))
+        self.assertInvalid(base_doc(findings=[finding(fix={"summary": 5, "commit": "abc1234", "test": "t::x"})]))
 
 
 class BuiltinValidationTests(ValidatorModes, unittest.TestCase):

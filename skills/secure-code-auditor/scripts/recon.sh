@@ -87,6 +87,8 @@ if [ -n "$GITDIR" ] && [ -f "$GITDIR/HEAD" ]; then
     *) branch="(detached)"; commit="$head_ref" ;;
   esac
   printf 'Commit: %s  Branch: %s\n' "${commit:-unknown}" "$branch" | clean
+else
+  echo 'Commit: none (not a git repository: write app.commit "uncommitted" in findings.json and leave app.branch out)'
 fi
 
 hr "Languages (file counts by extension, top 15)"
@@ -102,16 +104,22 @@ hr "Frameworks (heuristic)"
 # Only dependency manifests (not lockfiles: too noisy and large).
 grep -E '(^|/)(package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|pom\.xml|build\.gradle(\.kts)?|go\.mod|composer\.json|Gemfile|Cargo\.toml|[^/]*\.csproj|mix\.exs|pubspec\.yaml)$' \
   "$TMP/manifests" | LC_ALL=C tr '\n' '\0' > "$TMP/deps0"
+fw_found=0
 if [ -s "$TMP/deps0" ]; then
   for pat in '"express"' '"@nestjs/core"' '"next"' '"react"' '"@angular/core"' '"vue"' '"svelte"' '"fastify"' '"koa"' \
              'django' 'flask' 'fastapi' 'spring-boot' 'ktor' 'Microsoft.AspNetCore' 'gin-gonic' 'labstack/echo' 'gofiber' 'go-chi/chi' 'gorilla/mux' 'graphql' 'twig/twig' 'phpmailer' \
              'laravel/framework' 'symfony/' 'rails' 'actix-web' 'axum' 'openai' 'anthropic' 'langchain' 'llama' 'transformers'; do
     if xargs -0 grep -l -i -F -- "$pat" < "$TMP/deps0" >/dev/null 2>&1; then
-      echo "  - $pat"
+      echo "  - $pat"; fw_found=1
     fi
   done
 else
   echo "  (no dependency manifests found)"
+fi
+if [ "$fw_found" = 0 ]; then
+  echo "  (no known framework: if this app serves HTTP, its router is hand-written, e.g. node:http,"
+  echo "   http.server or net/http with its own dispatch. Build the route list from the router's"
+  echo "   registration calls; see the entry-point candidates below and the methodology file, Recon.)"
 fi
 
 hr "Infrastructure-as-code and containers"
@@ -173,6 +181,19 @@ SEARCH -i -c -e 'jwt|jsonwebtoken|passport|next-auth|authlib|oauth|openid|bcrypt
 hr "LLM / AI usage (first 20)"
 SEARCH -i -l -e 'openai|anthropic|langchain|llama_index|ChatCompletion|messages\.create|generateText|embedding|vectorstore|pinecone|chroma|weaviate|mcp|chat/completions|/v1/messages|tool_calls|tool_use|function_call|llm' \
   | sort -u | head -20 | clean
+# Which agent parts exist decides which sections of references/llm-and-ai-apps.md to read.
+# Test and fixture files are left out; up to 3 example files per part.
+echo "Agent parts seen (section of llm-and-ai-apps.md to read):"
+part() {  # $1 = label, $2 = ERE (no \b, \s or \w: must also work with grep -E)
+  local hits
+  hits="$(SEARCH -i -l -e "$2" | grep -v -E '(^|/)(tests?|__tests__|spec|fixtures?)/|[._](test|spec)\.' | sort -u | head -3 | tr '\n' ' ')"
+  if [ -n "$hits" ]; then printf '  - %s: %s\n' "$1" "$hits" | clean; fi
+}
+part "agent loop or tool registry (the two tables, section 11)" 'tool_calls|toolcalls|tool_use|register_?tool|registry\.register|tool_registry'
+part "MCP client: consumes servers (section 10)" 'mcp_?servers|StdioClientTransport|StdioServerParameters|tools/list|sampling/createMessage'
+part "MCP server: implements one (section 10)" 'FastMCP|McpServer|@mcp\.tool|tools/call|StreamableHTTPServerTransport'
+part "agent-to-agent endpoint (section 12)" 'well-known/agent|agent_?card|a2a/'
+part "plugin or tool-pack loader (section 13)" 'plugins?[._]?(load|install)|(load|install)_?plugin|manifest_?url'
 
 hr "Installed security tools"
 # Same list as references/tooling.md (ground rule 1). Package managers are not

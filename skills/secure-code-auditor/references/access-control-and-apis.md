@@ -8,18 +8,21 @@
 rg -n -i -e '\b\w*(router|app|server)\.(get|post|put|patch|delete|all|use|route)\(' -e '@(Get|Post|Put|Patch|Delete|Request)Mapping|\[Http(Get|Post|Put|Patch|Delete)\]|Route::(get|post|put|patch|delete|resource)|@(app|router|bp)\.(get|post|put|patch|delete|route)\(' \
   -e '\.(add|register|handle|on)\(\s*["\x27](GET|POST|PUT|PATCH|DELETE)["\x27]' -e 'add_url_rule\(|add_route\(|add_api_route\(|\.add_(get|post|put|patch|delete)\(' .
 # Object fetched by a client-supplied ID (BOLA): ORM finders, raw SQL, direct param use
-rg -n -e 'findById\(|findByPk\(|findUnique\(|objects\.get\(pk=|get_object_or_404\(|Model::find\(|\.find\(params\[:id\]\)|FindAsync\(' -e 'WHERE\s+id\s*=\s*(\?|\$1|%s|:id)' -e 'req\.params\.id' -g '!*test*' -g '!*spec*' . | rg -v -i 'tenant|owner|user_id|account_id|org_id'
+rg -n -e 'findById\(|findByPk\(|findUnique\(|objects\.get\(pk=|get_object_or_404\(|Model::find\(|\.find\(params\[:id\]\)|FindAsync\(' -e 'WHERE\s+id\s*=\s*(\?|\$1|%s|:id)' -e 'req\.params\.id' -e '\.(get|find\w*|load|fetch|read)\(\s*(String\(|Number\(|parseInt\()?\s*\w+(\.\w+)*\.(params|args)\b' -g '!*test*' -g '!*spec*' . | rg -v -i 'tenant|owner|user_id|account_id|org_id'
+# The last pattern is for servers without a framework (`store.runs.get(ctx.params.id)`, `repo.find(args.id)`): a by-id lookup straight from a route or resolver argument.
 # The filter above drops lines that already scope by owner or tenant. A fetch scoped on a later line still shows up: read it before reporting.
 # Identity or tenant taken from the client
 rg -n -i 'req\.(params|query|body)\.(user_?id|owner_?id|tenant_?id|account_?id|org_?id)|x-user-id|x-tenant-id' .
 # Mass assignment / whole-entity binding
-rg -n -e 'Object\.(keys|entries)\(req\.body\)' -e 'Object\.assign\(\w+, *req\.body|\.(update|create)\(req\.body|\{\.\.\.req\.body|permit[!]|[$]guarded *= *\[\]|forceFill|@RequestBody +\w+Entity' .
+rg -n -e 'Object\.(keys|entries)\(req\.body\)' -e 'Object\.assign\(\w+, *req\.body|\.(update|create)\(req\.body|\{\.\.\.req\.body|permit[!]|[$]guarded *= *\[\]|forceFill|@RequestBody +\w+Entity' -e 'Object\.assign\(\s*[\w.\[\]]+\s*,\s*[^{\s)]' .   # last pattern: any Object.assign(target, value); check whether argument 2 is request data (`parseJson(ctx.body)`, `await readBody()`)
 # Auth opt-outs and debug/inventory surface
 rg -n 'permitAll|AllowAnonymous|skip_before_action :authenticate|skip_authorization|@Public\(\)|auth: *false' .
 rg -n 'exposure\.include|/actuator|pprof|debug_toolbar|graphiql|playground|introspection: *true|reflection\.Register|CheckOrigin' .
+rg -n -i -g '!*.md' -g '!*lock*' -e '["\x27/](internal|debug|diagnostics?|_?admin|metrics|env|config|status)\b["\x27/]' . | rg -i 'route|router|path|url|get|post|add|handle|mapping'   # home-made debug, diagnostics and admin routes: who can call them, and do they return config or secrets?
 # Server-side fetches (SSRF) and signed URLs
-rg -n 'requests\.(get|post|request)\(|urlopen|httpx\.|axios(\.get)?\(|(^|[^>\w.])fetch\(|got\(|RestTemplate|WebClient|HttpClient|curl_exec|http\.Get\(|puppeteer.*goto' .
+rg -n -e 'requests\.(get|post|request)\(|urlopen|httpx\.|axios(\.get)?\(|(^|[^>\w.])fetch\(|got\(|RestTemplate|WebClient|HttpClient|curl_exec|http\.Get\(|puppeteer.*goto' -e '\bhttps?\.(get|request)\(|require\(\s*["\x27](node:)?https?["\x27]\s*\)' .   # second pattern: Node core http/https (often behind an alias such as `client.get(url)`: open the file)
 rg -n 'generate_presigned_(url|post)|getSignedUrl|createPresignedPost|generateSignedUrl|GenerateSasUri|generate_(blob|container|account)_sas' .
+rg -n -i -g '!*.md' -g '!*lock*' -e '[?&](expires|expiry|exp|sig|signature)=' -e '\.get\(\s*["\x27](expires|expiry|exp|sig|signature)["\x27]' -e '\b(sign|verify)\w*\([^)]{0,80}(expir|sig)' .   # §5a home-made signed links: is EVERY value the server acts on (expiry, object, user, method) inside the signed string?
 rg -n -t go -e '\b(r|router|mux|e|g|app|api)\.(Get|Post|Put|Patch|Delete|Handle|HandleFunc|Group|Route|Mount)\(\s*"' -e 'http\.HandleFunc\(' .   # Go routes (chi, gorilla, echo, gin, net/http)
 rg --files -g '*.php' . | rg '(^|/)(public|web|www|htdocs)/'   # PHP file-per-page entry points: each needs its own auth/role/CSRF check
 rg -n -e '(/role|/roles|/admin|/promote|/permissions)\b' -g '!*.md' -g '!*test*' -g '!*spec*' . | rg -i 'mapping|route|get|post|put|patch|handle'   # function-level authz (BFLA): confirm a role check on each
@@ -30,17 +33,17 @@ rg -n -i -e '\b(iban|bank_?account|account_?number|routing|ssn|tax_?id|card_?num
 rg -n -e 'reqwest::|ureq::|hyper::Client|surf::|ktor\.client|OkHttpClient|\.get\(&?\w*(url|uri|source|target)' -g '*.rs' -g '*.kt' .   # outbound HTTP in Rust/Kotlin (SSRF)
 # API-specific request handling (§2, §5, §9, §15)
 rg -n -i -e 'x-http-method(-override)?|x-method-override|methodOverride|HiddenHttpMethodFilter|http_method_override|UseHttpMethodOverride|["\x27]_method["\x27]' .   # §15 a header or field that changes the HTTP method after the gateway, CSRF or CORS check saw another one
-rg -n -i -e '["\x27/](api/)?v[0-9]+(/|["\x27])' -e '\b(deprecated|legacy|sunset)\b' -g '!*.md' -g '!*lock*' -g '!*test*' .   # §9 every mounted API version: same middleware and fixes as the newest one?
+rg -n -i -e '["\x27/](api/)?v[0-9]+(/|["\x27])' -e '\b(deprecated|legacy|sunset)\b' -g '!*.md' -g '!*lock*' -g '!*test*' -g '!openapi*' -g '!swagger*' .   # §9 every mounted API version: same middleware and fixes as the newest one?
 rg -n -i -e '\b(ids|batch|bulk)\b\s*[=:\[(]' -e '/(batch|bulk)\b' -e '\b(include|expand|embed|fields|populate)\b.{0,40}(req|request|query|params|args)\b' -g '!*.md' -g '!*test*' .   # §2 bulk ids and include/expand/fields parameters: every id and every expanded relation needs the ownership check
 rg -n -e '\[\$(ne|gt|gte|lt|in|nin|regex|where|or)\]' -e '\.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\s*(req\.(body|query)\s*[,)]|\{[^}]*req\.(body|query|params)\.\w+\s*[,}])' .   # §15 request value used as a database filter without a type check (NoSQL operator injection)
 rg -n -i -e 'bodyParser\.(text|raw|urlencoded|xml)|express\.(text|urlencoded)\(|type:\s*["\x27]\*/\*|get_json\(\s*force|consumes\s*=|@Consumes|\[Consumes\(|\[FromForm\]|application/xml|text/xml|xml2js|xml-bodyparser|AddXmlSerializerFormatters|jackson-dataformat-xml|soapaction|wsdl|WSHandler|WSSecurity|SignedXml' -g '!*.md' -g '!*lock*' .   # §15, §18 content types each endpoint accepts: a JSON endpoint must refuse form, text and XML bodies
 rg -n -i -e 'swagger|openapi|redoc|api-docs|springdoc|UseSwagger|docs_url|openapi_url|SwaggerModule\.setup|drf_spectacular|rswag|l5-swagger' -g '!*.md' -g '!*lock*' .   # §9 API docs: served in production? does the spec match the routes in the §1a table?
 # GraphQL (§11), gRPC (§12), WebSocket and SSE (§13)
-rg -n -i -e 'introspection|playground|graphiql|depth_?limit|max_?(query_?)?depth|max_?complexity|complexity_?limit|costLimit|allowBatchedHttpRequests|csrfPrevention|persisted|_entities|__resolveReference|resolve_reference|graphqlUploadExpress|\bUpload\b' -g '!*.md' -g '!*lock*' .   # §11 which GraphQL limits and switches exist at all? none of them = finding candidates
+rg -n -i -e 'introspection|playground|graphiql|depth_?limit|max_?(query_?)?depth|max_?complexity|complexity_?limit|costLimit|allowBatchedHttpRequests|csrfPrevention|persisted_?quer|_entities|__resolveReference|resolve_reference|graphqlUpload|scalar\s+Upload' -g '!*.md' -g '!*lock*' .   # §11 which GraphQL limits and switches exist at all? none of them = finding candidates
 rg -n -e 'Subscription\s*[:={]|@Subscription\(|\bsubscribe\s*[:(]|withFilter\(|asyncIterator|asyncIterableIterator|connectionParams|onConnect' -g '!*.md' -g '!*lock*' .   # §11 subscriptions: authorized at connect, at subscribe and per event?
 rg -n -e 'grpc\.NewServer\(|ServerBuilder|ServerInterceptor|UnaryInterceptor|StreamInterceptor|ChainUnaryInterceptor|ChainStreamInterceptor|AddGrpc\(|MapGrpcService|MapGrpcReflectionService|ProtoReflectionService|grpc\.server\(|grpc\.aio\.server\(|add_insecure_port|insecure\.NewCredentials|grpc\.WithInsecure|usePlaintext\(|MaxRecvMsgSize|max_receive_message_length|maxInboundMessageSize|max_decoding_message_size|metadata\.FromIncomingContext|invocation_metadata|runtime\.NewServeMux|google\.api\.http|tonic::transport::Server|channelz' .   # §12 gRPC servers, interceptors, plaintext, size limits, metadata, REST transcoding
 rg -n -i -e 'WebSocketServer\(|websocket\.Upgrader|websocket\.Accept\(|InsecureSkipVerify|OriginPatterns|verifyClient|setAllowedOrigins|setAllowedOriginPatterns|allowed_request_origins|OriginValidator|\.on\(["\x27]message|@SubscribeMessage|@MessageMapping|MapHub<|maxPayload|SetReadLimit|maxHttpBufferSize' -e 'text/event-stream|EventSource\(|SseEmitter|EventSourceResponse|StreamingHttpResponse' .   # §13 WebSocket/SSE: origin check, per-message authorization, size limits
-rg -n -i -e '(wss?|https?)://[^\s"\x27]*[?&](access_?token|token|api_?key|apikey|jwt|auth)=' -e '(query|args|GET|searchParams|getParameter|url\.Query\(\))\W{1,8}(access_?token|token|api_?key|apikey|jwt)\b' .   # §13 and authn-sessions-tokens.md §9: credentials carried in a URL end up in logs
+rg -n -i -e '(wss?|https?)://[^\s"\x27]*[?&](access_?token|token|api_?key|apikey|jwt|auth)=' -e '(query|args|_GET|searchParams|getParameter|Query\(\))(\.get)?\s*[.\[(]\s*["\x27]?(access_?token|token|api_?key|apikey|jwt)\b' .   # §13 and authn-sessions-tokens.md §9: credentials carried in a URL end up in logs
 # Gateway and service-to-service trust (§14), webhooks and signed requests (§16, §17)
 rg -n -i -e 'x-(user|tenant|account|org|role|roles|scopes?|authenticated|internal|consumer|remote-user|forwarded-user|forwarded-client-cert|original-url|rewrite-url)\b' -g '!*.md' .   # §14 identity or routing headers read by the service: who strips the client copy at the edge?
 rg -n -i -e 'proxy_pass|merge_slashes|allow_encoded_slashes|AllowEncodedSlashes|path_with_escaped_slashes_action|normalize_path|setAllowUrlEncodedSlash|setAllowSemicolon|setRemoveSemicolonContent|useTrailingSlashMatch|strict_slashes|StrictSlash|RedirectTrailingSlash|caseSensitive|case_sensitive|LowercaseUrls' .   # §14 path handling: does the gateway match the same path the service routes?
@@ -78,18 +81,20 @@ Proof of exploit (non-destructive): two test users A and B. As A, request B's ob
 
 Fill this table **before** judging any single endpoint. One row per operation the server can be asked to perform: a REST method + path, a GraphQL field (`Query.x`, `Mutation.y`, `Subscription.z`, plus `node`/`nodes` and `_entities`), a gRPC `Service/Method`, a WebSocket or SSE message type or channel, a webhook receiver, a queue consumer, a tool an agent can call.
 
-| Operation (method + path, GraphQL field, or RPC) | Version | Auth required? (where enforced) | Role / permission check (where) | Object ownership check (where) | Body fields accepted | Rate limit | Notes |
-|---|---|---|---|---|---|---|---|
-| `PUT /api/v2/invoices/{id}` | v2 | yes, global middleware `auth.ts:12` | `requireRole("billing")` `routes/invoices.ts:40` | **none**: `findById(id)` `invoices.ts:44` | whole body (`update(req.body)`) | none | v1 twin still mounted without the role check |
-| `Mutation.updateUser` | n/a | yes, context builder | none | `policy.canEdit` in service layer | `UpdateUserInput` (4 fields) | per account | |
+| Operation (method + path, GraphQL field, or RPC) | Version | In spec? | Auth required? (where enforced) | Role / permission check (where) | Object ownership check (where) | Body fields accepted | Rate limit | Notes |
+|---|---|---|---|---|---|---|---|---|
+| `PUT /api/v2/invoices/{id}` | v2 | yes | yes, global middleware `auth.ts:12` | `requireRole("billing")` `routes/invoices.ts:40` | **none**: `findById(id)` `invoices.ts:44` | whole body (`update(req.body)`) | none | v1 twin still mounted without the role check |
+| `Mutation.updateUser` | n/a | no (shadow) | yes, context builder | none | `policy.canEdit` in service layer | `UpdateUserInput` (4 fields) | per account | |
 
 Rules:
+- **Where the table goes.** In the tables file `security-audit/TABLES_<date>.md` (audit-methodology-and-reporting.md, "Report skeleton"), together with the two agent tables from llm-and-ai-apps.md. The report links to it and states the totals; it does not repeat the rows, and the tables do not count towards the report's size budget.
+- **"In spec?"** is `yes`, `no` (a shadow endpoint) or `no spec` when the repo has no OpenAPI or GraphQL schema file. List operations that are in the spec but not in code underneath the table (documentation drift).
 - **An endpoint without a row has not been reviewed.** Say in the report how many operations exist and how many rows you filled. If you stopped early, list what is left.
 - Build the rows from the router and handler code (the "Grep first" block), never from the API docs. Then compare with the OpenAPI/GraphQL schema and any gateway config in the repo: a route in code but not in the spec is a **shadow** endpoint, a route in the spec or gateway but gone from code is **documentation drift**, an old version still mounted is a **zombie** (§9).
 - Write the **file:line** of each check, or the word `none`. "Probably in middleware" is not an entry; open the middleware and confirm it runs for this route and this HTTP method.
 - "Body fields accepted" is the DTO or schema name, or `whole body` when the request object goes straight to the model (§4).
 - You may group routes into one row only when they share the same handler pattern and the same middleware chain, and you list how many routes the row stands for.
-- Each cell that says `none`, `whole body` or `client-supplied` is a finding candidate: §2 (ownership), §4 (fields), §5 (role), §6 (rate limit), §9 (version).
+- Each cell that says `none`, `whole body`, `client-supplied` or "In spec? no" is a finding candidate: §2 (ownership), §4 (fields), §5 (role), §6 (rate limit), §9 (version).
 
 ---
 
@@ -213,11 +218,13 @@ rg -n "permitAll|AllowAnonymous|skip_before_action :authenticate|skip_authorizat
 
 **Exploit.** 1) The app hands out a pre-signed S3/GCS/Azure SAS URL valid for 7 days (or a SAS with account-level scope, `sp=rwdl`), it lands in logs, Referer headers, chat or email forwards, and anyone holding it reads the object long after the user's access was revoked. 2) The "get download URL" endpoint signs whatever key the client sends (`key=tenants/other/invoice.pdf`), so it is a BOLA with extra steps. 3) Uploads via pre-signed PUT/POST without a fixed key, content-type or size let users overwrite other objects or upload HTML that is served from your domain.
 
-**Indicators.** `generate_presigned_url`/`getSignedUrl`/`generateSignedUrl`/`GenerateSasUri`/`generate_blob_sas` with `ExpiresIn`/`expires` above minutes, or with a key built from request input; SAS tokens with `srt=sco` or long `se=`; HMAC-signed links of your own with no expiry or no binding to user and resource.
+**Indicators.** `generate_presigned_url`/`getSignedUrl`/`generateSignedUrl`/`GenerateSasUri`/`generate_blob_sas` with `ExpiresIn`/`expires` above minutes, or with a key built from request input; SAS tokens with `srt=sco` or long `se=`; HMAC-signed links of your own with no expiry, no binding to user and resource, or **an expiry that is checked but not signed**: `sig = hmac(key, object)` while `expires` travels beside it in the URL, so anyone holding an old link changes `expires` to next year and it works for ever.
 ```
 rg -n "generate_presigned_(url|post)|getSignedUrl|createPresignedPost|generateSignedUrl|GenerateSasUri|generate_(blob|container|account)_sas|ExpiresIn|expires_in" .
+rg -n -i -e '[?&](expires|expiry|exp|sig|signature)=' -e '\b(sign|verify)\w*\([^)]{0,80}(expir|sig)' .   # home-made links: open the sign and verify functions and compare what is signed with what is read
 ```
-**Fix.** Authorize the object first, then sign: derive the key server-side from the DB row the caller is allowed to see. Short expiry (seconds to ~15 min for downloads), least permission (read-only, single object; never account SAS), `Content-Disposition: attachment` for user content, fixed key/content-type/size conditions on pre-signed uploads. Prefer user-delegation SAS (Entra ID) over account-key SAS so it can be revoked. For your own signed links: HMAC over (resource, user, expiry, purpose) with constant-time verify; they cannot be revoked before expiry, so keep expiry short or check a server-side version.
+**How to check a home-made signed link.** Open the function that signs and the one that verifies. List every value the server reads from the link and acts on (object or path, tenant or user, expiry, HTTP method, content disposition) and tick each one that is part of the signed string. **Every parameter the server acts on must be inside the signed string**; any value that is read but not signed is under the caller's control.
+**Fix.** Authorize the object first, then sign: derive the key server-side from the DB row the caller is allowed to see. Short expiry (seconds to ~15 min for downloads), least permission (read-only, single object; never account SAS), `Content-Disposition: attachment` for user content, fixed key/content-type/size conditions on pre-signed uploads. Prefer user-delegation SAS (Entra ID) over account-key SAS so it can be revoked. For your own signed links: HMAC over one canonical string that contains every value the server acts on (resource, tenant or user, expiry, method, purpose) with unambiguous separators and a constant-time verify; they cannot be revoked before expiry, so keep expiry short or check a server-side version. Test: change `expires` and replay the link → rejected; swap the object name or tenant with the old signature → rejected; use it after expiry → rejected. Playbook: fix-playbooks-code.md §62.
 
 ## 6. Unrestricted resource consumption (API4:2023, CWE-770/400/799)
 
@@ -512,6 +519,7 @@ An endpoint that calls a model is the most expensive route in the table, and one
 - **Cost-based denial of service ("denial of wallet").** A request-count limit is not enough: one request can carry a huge prompt, ask for the maximum output, or start a tool loop. Check for input size caps, `max_tokens`, a per-user and per-tenant token or spend budget checked before each model call, a cap on concurrent streams, and step limits on agent loops (playbook §50).
 - **Pass-through parameters.** `model`, `system`, `tools`, `max_tokens` or `temperature` taken from the request body and forwarded to the provider: the caller picks the most expensive model or replaces the system prompt. Allowlist them server-side.
 - **Tool-call APIs.** Every tool or MCP method a model can call gets a row in the §1a table. It authenticates the *end user* (not just the agent's service identity) and does its own object-level and role checks on arguments the model supplied (playbooks §41, §49).
+- **Agent-to-agent task endpoints** (`/a2a/tasks`, an agent card at `/.well-known/agent.json`) are routes like any other: a row each in §1a. The caller must be authenticated by its own credential; a name in the request body is not an identity (llm-and-ai-apps.md §12, playbook §63).
 - **Provider key in the client.** A model-provider API key in a browser bundle or mobile app: move the call behind your own endpoint.
 - **Streaming responses** follow §13 (SSE limits and re-authorization).
 
@@ -526,7 +534,7 @@ An endpoint that calls a model is the most expensive route in the table, and one
 - [ ] Every object access by ID carries an owner/tenant predicate or a policy check, on every HTTP method, nested resource and bulk/export/search path
 - [ ] Tenant is derived from the session; RLS or ORM global scope as backstop; cache and search keys include the tenant
 - [ ] Background jobs, queue consumers, exports and cron re-check tenant/ownership from a server-set principal; tenant context reset per job; workers don't run as an RLS-bypassing role
-- [ ] Pre-signed/SAS URLs issued only after authorization, keys derived server-side, short expiry, least permission, upload conditions fixed
+- [ ] Pre-signed/SAS URLs issued only after authorization, keys derived server-side, short expiry, least permission, upload conditions fixed; home-made signed links sign every value the server acts on, expiry included
 - [ ] Request DTOs allowlist writable fields (unknown fields rejected); response DTOs allowlist readable fields
 - [ ] Admin/internal functions are server-side role-guarded; middleware is not the sole layer
 - [ ] Pagination caps, body/upload limits, timeouts, rate limits on account + IP, quotas and spend caps on paid providers

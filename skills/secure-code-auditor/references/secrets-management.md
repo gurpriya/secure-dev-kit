@@ -7,7 +7,7 @@ Note: `rg` prints the matching line, so values land in your context: read them, 
 ```bash
 rg -n --hidden -g '!.git' -e '\b(AKIA|ASIA)[A-Z0-9]{16}\b' -e '\bgh[pousr]_[A-Za-z0-9]{36}\b' -e 'github_pat_[A-Za-z0-9_]{82}' -e '\b(sk|rk)_live_[0-9A-Za-z]{24,}' -e '\bnpm_[A-Za-z0-9]{36}\b' -e 'xox[baprs]-[0-9A-Za-z-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' .
 rg -n --hidden -g '!.git' -i '(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqps?|mssql)://[^:\s/]+:[^@\s]+@' .   # creds in URLs
-rg -n --hidden -g '!.git' -i "(api[_-]?key|secret|token|passw(or)?d)\w*\s*[:=]\s*['\"][^'\"\s]{12,}['\"]" .   # generic assignments
+rg -n --hidden -g '!.git' -i "(api[_-]?key|secret|token|passw(or)?d)\w*\s*[:=]\s*['\"][^'\"\s]{12,}['\"]" . | rg -v '[:=]\s*["\x27][A-Z][A-Z0-9]*(_[A-Z0-9]+)+["\x27]\s*[,;)}\]]*\s*$'   # generic assignments; the filter drops values that are the NAME of a variable (`secret: "DEPLOY_TOKEN"`), which is not a secret
 rg -n --hidden -g '!.git' -i '(key|token|secret|passw(or)?d)\w*\s*:\s*[\w.\[\]| ]+=\s*["\x27][^"\x27\s$]{8,}["\x27]' .   # typed defaults: `api_key: str = "..."`, dataclass and pydantic fields, TypeScript `secret: string = "..."`
 rg -n --hidden -g '!.git' -g '*.json' -g '*.json5' -g '*.toml' -i '"?\w*(key|token|secret|passw(or)?d|credential)\w*"?\s*[:=]\s*"[^"$\s]{12,}"' .   # JSON/TOML config keys (`"billing_gateway_key": "..."`); lockfile integrity hashes are noise
 rg -n -i "(secret|key|token|password)\w*\s*=\s*(process\.env|os\.environ\.get|os\.getenv)[^\n]*(\|\||,|\?\?)\s*['\"][^'\"]+['\"]" .   # env-with-fallback (§2)

@@ -41,6 +41,7 @@
       "first_seen": "2026-11-12",
       "last_seen": "2026-12-07",
       "fix": {
+        "summary": "Passwords are now hashed with a slow, salted algorithm; old hashes are upgraded at the next login.",
         "commit": "f28c105",
         "pr": "https://git.example.invalid/billing-api/pull/164",
         "test": "tests/security/test_0.py::test_regression"
