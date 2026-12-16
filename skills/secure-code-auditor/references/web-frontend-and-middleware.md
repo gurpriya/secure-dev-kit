@@ -57,6 +57,7 @@ Frameworks escape by default, so **most real XSS goes through a named opt-out AP
 ```
 rg -n "\.innerHTML *=|\.outerHTML *=|insertAdjacentHTML|document\.write(ln)?\(|\beval\(|new Function\(|setTimeout\(['\"\`]|setInterval\(['\"\`]|\.html\(|[$]\(.*\+|createContextualFragment|srcdoc *=" .
 rg -n "dangerouslySetInnerHTML|v-html|bypassSecurityTrust(Html|Script|Url|ResourceUrl|Style)|\[innerHTML\]|ElementRef.*nativeElement|\{@html|\|safe\b|mark_safe|\{% *autoescape +off|\{!! |<%==|raw\(|html_safe|Html\.Raw|th:utext|template\.HTML\(|text/template|render_template_string\(|Markup\(" .
+rg -n '\.(href|src|action|formAction) *= *[A-Za-z_]|setAttribute\(.(href|src|action|formaction)' .   # address from data: scheme checked?
 rg -n "href=\{|:href=|\[href\]=|location(\.href)? *=|window\.open\(|\.src *=.*(location|search|hash|params)" .
 ```
 **Fix.**
