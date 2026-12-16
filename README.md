@@ -59,7 +59,7 @@ Every finding ends in one of these statuses (`references/findings-lifecycle.md` 
 | Fixed | Code or config changed and verified | Commit and the test that proves it |
 | Open | Not yet addressed, or needs a person (rotate a key, change a cloud setting) | Severity; who must act |
 | Deferred | Will be fixed later | Ticket and due date |
-| Fix written, not proven yet (`fix_pending`) | Tests not run yet, change not deployed, or a step only a person can do (rotate a key) is outstanding | What was changed, which test, and exactly what it is waiting for. Still counts as not fixed; `verify` or the nightly run closes it |
+| Fix written, not proven yet (`fix_pending`) | Tests not run yet or run only against stand-ins, change not deployed, or a step only a person can do (rotate a key) is outstanding | What was changed, which test, and exactly what it is waiting for. Still counts as not fixed; `verify` or the nightly run closes it |
 | Can't fix yet (`no_fix_available`) | No patched version upstream, vendor-controlled system, protocol limit | Reason, compensating controls, next review date |
 | Mitigated | Root cause remains but exploitation is blocked another way | Reason and the controls |
 | Risk accepted | The business knowingly accepts it for a limited time | Owner, **human** approver, expiry, justification |
@@ -150,7 +150,7 @@ The fix PR is created with the workflow token, and GitHub doesn't start other wo
 ```
 skills/secure-code-auditor/      the Claude Code skill
   SKILL.md                       workflow, rules, severity guide
-  references/                    24 deep-dive files (languages, mobile, APIs, auth, web, LLM, supply chain, secrets, IaC, fix playbooks for code and platform, secure feature recipes, standards, compliance, methodology, tooling, findings lifecycle)
+  references/                    25 deep-dive files (languages, mobile, APIs, auth, web, LLM, supply chain, secrets, IaC, fix playbooks for code, platform and mobile, secure feature recipes, standards, compliance, methodology, tooling, findings lifecycle)
   scripts/recon.sh               read-only repo fingerprinting
   scripts/aggregate_findings.py  validator + portfolio builder (stdlib only); ships with the skill so app repos can validate
   schemas/findings.schema.json   the findings.json format (JSON Schema 2020-12)

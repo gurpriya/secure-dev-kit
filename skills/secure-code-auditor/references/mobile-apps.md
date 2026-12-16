@@ -1,6 +1,6 @@
 # Mobile apps (Android, iOS, React Native, Flutter)
 
-Load when the repo has `AndroidManifest.xml`, `Info.plist`, `*.xcodeproj`, `*.swift`, `Podfile`, `pubspec.yaml`, `react-native` or `expo` in `package.json`. Purpose: find what an attacker gets from the shipped binary, a rooted/jailbroken device, a hostile app on the same device, a hostile link, or a hostile network.
+Load when the repo has `AndroidManifest.xml`, `Info.plist`, `*.xcodeproj`, `*.swift`, `Podfile`, `pubspec.yaml`, `react-native` or `expo` in `package.json`. Purpose: find what an attacker gets from the shipped binary, a rooted/jailbroken device, a hostile app on the same device, a hostile link, or a hostile network. To fix a finding from this file, use `fix-playbooks-mobile.md` (steps, who does what, rollout).
 
 ## Grep first
 
@@ -69,6 +69,8 @@ Firebase/Supabase-style backends: the client key is public by design, so access 
 | Sensitive screens visible in app switcher, screenshots, screen recording | Card numbers, OTPs, balances in snapshots | Android `window.setFlags(FLAG_SECURE, FLAG_SECURE)` on those activities; iOS cover view on `sceneWillResignActive`; `isSecureTextEntry` for secrets |
 | Clipboard and keyboard cache | Other apps/keyboards read copied secrets | iOS `UIPasteboard` with `.localOnly` + expiration; Android mark clip sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, API 33+); disable autocorrect on sensitive fields |
 
+**Old versions stored it already.** Writing new tokens safely leaves the plain copy from earlier versions on the phone. Look for code that moves the old value at the first start and deletes it (fix-playbooks-mobile.md §1).
+
 Also check: HTTP response caches (`Cache.db`, OkHttp cache) holding authenticated responses, WebView cookies/localStorage holding sessions, and crash dumps written to disk.
 
 ## 3. Network
@@ -91,7 +93,7 @@ Every externally reachable entry point is attacker input: Android exported activ
 - **Host validation by exact match.** Parse, then compare scheme and host for equality against an allowlist. `contains()`, `startsWith()`, `endsWith()`, `hasPrefix`, or regex without anchors on the URL string are bypassed by `https://good.com.evil.tld`, `https://evil.tld/?good.com`, `https://good.com@evil.tld`. Compare `host == "app.example.com"`, or `host.endsWith(".example.com")` with the leading dot.
 - **Links that act.** A deep link must not perform a state change (pay, transfer, add device, change email, log in with a token from the URL) without user confirmation inside the app; it is the mobile form of CSRF (CWE-939). Navigation targets from the link go through an allowlist of routes, and route guards still check login.
 - **Link to WebView.** `myapp://open?url=...` loaded into an authenticated WebView or one with a JS bridge is the most common critical chain (§5).
-- **List what each link can change.** Write one line per link and parameter: what it opens, what it changes. A link that changes the **server address, account or environment** sends every later login and token to whoever wrote the link. It needs a confirmation inside the app that shows the host name, an allowlist of hosts where that is possible, and it must **end the current session first**, so that no existing token goes to the new server. Without the confirmation, one tap is enough: critical.
+- **List what each link can change.** Write one line per link and parameter: what it opens, what it changes. A link that changes the **server address, account or environment** sends every later login and token to whoever wrote the link. It needs a confirmation inside the app that shows the host name, an allowlist of hosts where that is possible, and it must **end the current session first**, so that no existing token goes to the new server. Without the confirmation, one tap is enough: critical. A server address that a link set in an **earlier version** is still stored after the update: it must be asked about again, not used (fix-playbooks-mobile.md §2).
 - **Intent redirection.** Taking a nested `Intent` from extras (`getParcelableExtra`) and calling `startActivity`/`sendBroadcast` on it lets another app reach non-exported components and grant-URI permissions. Build the inner intent yourself, or check its resolved component is your own.
 - **Pending intents.** `FLAG_MUTABLE` with an empty or implicit base intent lets the receiving app fill in the target. Use `FLAG_IMMUTABLE` and an explicit component.
 - **Implicit broadcasts and results** carrying tokens are readable by any app with a matching filter (CWE-927). Use explicit intents / `setPackage`.
@@ -110,6 +112,8 @@ Every externally reachable entry point is attacker input: Android exported activ
 | `evaluateJavaScript("fn('\(userValue)')")`, RN `injectedJavaScript` built by concatenation, Flutter `runJavaScript` with interpolation | Script injection into the page | JSON-encode arguments; pass data through message channels |
 | `UIWebView` | Deprecated, no process isolation, rejected by App Store review | `WKWebView` |
 
+**Removing a bridge that hands out the token needs a replacement**: a single-use code that the server swaps for a session cookie (fix-playbooks-mobile.md §3).
+
 RN `react-native-webview`: `originWhitelist={['*']}`, `onMessage` handlers that trust `event.nativeEvent.data`, `allowUniversalAccessFromFileURLs`, `mixedContentMode="always"`; restrict with `originWhitelist` and `onShouldStartLoadWithRequest`. Flutter `webview_flutter`: `addJavaScriptChannel` plus a `NavigationDelegate` that allows any URL.
 
 ## 6. Auth on mobile
@@ -117,7 +121,7 @@ RN `react-native-webview`: `originWhitelist={['*']}`, `onMessage` handlers that 
 - **Flow.** Authorization code + PKCE (S256) as a public client, in the system browser: Android Custom Tabs, iOS `ASWebAuthenticationSession` (RFC 8252). Libraries: AppAuth, `expo-auth-session`, `flutter_appauth`. Findings: implicit flow, password grant (ROPC), a `client_secret` in the app, missing `state`, `code_challenge_method=plain`.
 - **No embedded WebView login.** The app can read the credentials and cookies, users cannot see the URL, SSO and passkeys do not work, and many IdPs block it.
 - **Redirect URI.** Prefer a verified https App Link / Universal Link. A custom-scheme redirect can be claimed by another app; PKCE is what makes a stolen code useless, so it is mandatory.
-- **Token storage.** Access token in memory where practical; refresh token in Keystore/Keychain-backed storage (§2), never in `AsyncStorage`/`SharedPreferences`/`UserDefaults`. Server side: short access-token lifetime, refresh-token rotation with reuse detection, revocation on logout and password change (authn-sessions-tokens.md).
+- **Token storage.** Access token in memory where practical; refresh token in Keystore/Keychain-backed storage (§2), never in `AsyncStorage`/`SharedPreferences`/`UserDefaults`. Server side: short access-token lifetime, refresh-token rotation with reuse detection, revocation on logout and password change (authn-sessions-tokens.md). When the server starts to rotate, the app must store the **new** refresh token after every refresh, and parallel requests must share **one** refresh call; check both in each app before the server change ships.
 - **Biometric gating done right.** `BiometricPrompt` success callbacks, `LAContext.evaluatePolicy`, RN `LocalAuthentication.authenticateAsync`, Flutter `local_auth` return a boolean. On a hooked or patched app the boolean is flipped (Frida/objection one-liner). Bind the secret to the check instead: Android Keystore key with `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`, used through `BiometricPrompt.CryptoObject`; iOS Keychain item with `SecAccessControlCreateWithFlags(..., .biometryCurrentSet, ...)`, so the OS releases the token only after the user authenticates. For step-up on sensitive server actions, sign a server challenge with a Keystore/Secure Enclave key and verify on the server.
 - **Local PIN/passcode** checked only in app code with an unbounded retry count is bypassable; derive a key from it (or gate a Keystore/Keychain item) and enforce attempt limits server-side where the PIN protects server actions.
 - **Logout** must clear Keystore/Keychain items, WebView cookies and caches, and revoke the refresh token server-side. iOS Keychain items survive app uninstall; clear on first launch after install.
@@ -267,6 +271,8 @@ osv-scanner -r . ; npm audit ; flutter pub outdated
 MobSF (full app, static + dynamic) for built artifacts. Dynamic checks when a device/emulator is available: mitmproxy or Burp for traffic, Frida/objection for storage, pinning and biometric bypass tests, drozer for Android IPC. Reference: OWASP MASTG test cases map one-to-one to MASVS controls. Always check the merged manifest (`./gradlew :app:processReleaseMainManifest`, or the APK) because libraries add exported components and permissions.
 
 ## Fix verification
+
+No toolchain or device here: write the source-level test (manifest, plist, source file), keep the finding `fix_pending` (findings-lifecycle.md, "Which run counts as proof"), and name the matching device check from this list as a closing action.
 
 - Deep links: instrumented test (Espresso / XCUITest / Detox / `integration_test`) opens `https://app.example.com.evil.tld/`, `https://evil.tld/?app.example.com`, `https://app.example.com@evil.tld/`, `javascript:`, `file://`; each is refused. A link to a state-changing route shows a confirmation and does nothing when logged out. A link that names another server changes nothing until the user confirms the host shown, and the old session is gone afterwards (assert that no request with the old token reaches the new host). Manual: `adb shell am start -a android.intent.action.VIEW -d '<url>'`, `xcrun simctl openurl booted '<url>'`.
 - Exported components: unit test parses the merged manifest and fails on any `exported="true"` not in an allowlist; `adb shell am start -n pkg/.TransferActivity` from the shell is denied.

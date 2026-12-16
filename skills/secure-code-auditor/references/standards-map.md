@@ -106,7 +106,7 @@ BOLA, BOPLA and BFLA are the highest-yield checks and mostly invisible to SAST. 
 
 ### 2.1 Each API Top 10 item → where this skill detects, fixes, builds and proves it
 
-Short names: **AC** = access-control-and-apis.md, **AUTHN** = authn-sessions-tokens.md, **WEB** = web-frontend-and-middleware.md, **PB** = fix-playbooks-code.md, **PLAT** = fix-playbooks-platform.md, **R** = recipe number in secure-feature-recipes.md. The CWE column lists only numbers this skill is sure of; "verify" means check cwe.mitre.org before citing. Start every API audit with the inventory table in AC §1a: an endpoint without a row has not been reviewed.
+Short names: **AC** = access-control-and-apis.md, **AUTHN** = authn-sessions-tokens.md, **WEB** = web-frontend-and-middleware.md, **PB** = fix-playbooks-code.md, **PLAT** = fix-playbooks-platform.md, **MOB** = fix-playbooks-mobile.md, **R** = recipe number in secure-feature-recipes.md. The CWE column lists only numbers this skill is sure of; "verify" means check cwe.mitre.org before citing. Start every API audit with the inventory table in AC §1a: an endpoint without a row has not been reviewed.
 
 | ID | Detect (sections + their "Grep first" lines) | Fix playbook | Build recipe | Test that proves the fix | CWE |
 |---|---|---|---|---|---|

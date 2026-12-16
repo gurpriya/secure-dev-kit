@@ -411,6 +411,37 @@ rg -n -e 'reflection\.Register|ProtoReflectionService|MapGrpcReflectionService|a
 
 **Fix.** Deny-by-default interceptors (unary + stream) that map `info.FullMethod` to required permissions and fail closed for unknown methods. Object-level checks inside handlers, as for REST. mTLS between services. Message size limits (`MaxRecvMsgSize`) and deadlines. Reflection only in dev. Behind a transcoding gateway: strip or refuse client-sent metadata headers at the gateway (grpc-gateway: an incoming header matcher that does not pass identity keys; verify the option), keep the gRPC port unreachable from outside, and run the same interceptors for both entry paths. Allowlist field-mask paths per method. Test: for every method in the `.proto`, call it with no credentials and with a low-privilege user; an unlisted method must be refused. (Option names differ per gRPC library; verify framework specifics.)
 
+One wrapper for all four handler shapes (Python; `scope` sets the caller or aborts the call). Tried against a small stand-in for `grpc`, **not run with the real library**: run your tests with it before you call a fix done. Steps and tests: playbook §60.
+```python
+def wrap(handler, scope):
+    """Run a handler of any of the four shapes inside scope(context), a context manager that sets the caller or aborts."""
+    asks = "stream" if handler.request_streaming else "unary"
+    answers = "stream" if handler.response_streaming else "unary"
+    inner = getattr(handler, f"{asks}_{answers}")
+
+    def one_answer(request, context):
+        with scope(context):
+            return inner(request, context)
+
+    def many_answers(request, context):          # enter the scope again for every message: the library may
+        with scope(context):                     # read one stream from different threads
+            messages = iter(inner(request, context))
+        try:
+            while True:
+                with scope(context):
+                    try:
+                        message = next(messages)
+                    except StopIteration:
+                        return
+                yield message
+        finally:
+            getattr(messages, "close", lambda: None)()
+
+    make = getattr(grpc, f"{asks}_{answers}_rpc_method_handler")
+    return make(many_answers if handler.response_streaming else one_answer,
+                request_deserializer=handler.request_deserializer, response_serializer=handler.response_serializer)
+```
+
 ## 13. WebSockets
 
 **Exploit.** Cross-site WebSocket hijacking (CSWSH): the handshake is cookie-authenticated with no `Origin` check, so `evil.com` opens a socket as the victim and reads or sends messages. Another pattern: a socket authenticated once, after which every message is trusted (subscribe to `room:other-tenant`, send `{"action":"deleteUser","id":5}`). Messages are injected into HTML.
@@ -529,6 +560,30 @@ rg -n -i -e 'idempotency[-_]?key' -e 'createHmac|hmac\.new\(|Hmac(SHA|Sha)(1|256
 2. **The timestamp is signed and used once.** `Timestamp` is inside a signed reference (an expiry the attacker can edit protects nothing), and used signatures or message IDs are remembered until they expire.
 3. **Every parser is strict, and the check comes first.** Look at all parsers in the service, not only the main one: imports, catalogues and price lists often have a second, more tolerant parser. Each refuses DTDs and external entities, and the signature or sender is verified before the content is interpreted. Reading local files this way without login is critical when it reaches secrets.
 4. **Hand-built XML escapes its text.** In CDATA sections the text `]]>` ends the section, and what follows becomes markup. Escape the text normally, or split every `]]>` into `]]]]><![CDATA[>`. Better: build the document with the XML library.
+
+Structure check for a signed message (Python; the namespace constants look like `"{uri}"`; run here with moved, doubled and id-less bodies). `check_signature` is your WS-Security or XML-signature library and must return the elements it verified, not just "valid". The replay store and the steps around it: playbook §72; building XML: §73.
+```python
+def verified_message(envelope, check_signature):
+    """Return (body, message_id), both covered by the signature; the caller reads nothing else of the envelope."""
+    def only(parent, name):                      # exactly one direct child: never find(".//Body"), never a lookup by id
+        found = parent.findall(name)
+        if len(found) != 1:
+            raise NotAuthentic(f"expected exactly one {name}")
+        return found[0]
+    if envelope.tag != SOAP + "Envelope":
+        raise NotAuthentic("not an envelope")
+    ids = [e.get(WSU + "Id") for e in envelope.iter() if e.get(WSU + "Id") is not None]
+    if len(ids) != len(set(ids)):
+        raise NotAuthentic("an id is used twice")
+    header, body = only(envelope, SOAP + "Header"), only(envelope, SOAP + "Body")
+    security, message_id = only(header, WSSE + "Security"), only(header, WSA + "MessageID")
+    timestamp = only(security, WSU + "Timestamp")
+    signed = check_signature(security)           # your library: checks signature and digests, returns the ELEMENTS it verified
+    if len(signed) != 3 or {id(e) for e in signed} != {id(body), id(timestamp), id(message_id)}:
+        raise NotAuthentic("body, timestamp and message id must be the signed parts")
+    check_age(timestamp)                         # a few minutes, also refuses dates in the future
+    return body, (message_id.text or "").strip()
+```
 
 SOAP guidance here is brief; verify framework specifics before giving exact settings.
 

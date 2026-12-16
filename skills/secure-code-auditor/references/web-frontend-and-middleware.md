@@ -185,7 +185,19 @@ def safe_next(nxt: str | None) -> str:
 
 **Indicators.** `addEventListener('message'` with no `event.origin` comparison, or with `indexOf`/`includes` checks; `postMessage(.*, ['"]\*['"])`; `localStorage.setItem(` with tokens or PII.
 
-**Fix.** `if (e.origin !== 'https://app.example.com') return;` (exact match), validate the schema of `e.data`, never write it to HTML sinks, and send with an explicit target origin. Keep secrets out of web storage (HttpOnly cookies or a BFF).
+**Fix.** `if (e.origin !== 'https://app.example.com') return;` (exact match), validate the schema of `e.data`, never write it to HTML sinks, and send with an explicit target origin. Keep secrets out of web storage (HttpOnly cookies or a BFF). Steps and tests: playbook §74. The sample was run in Node with a fake window:
+```js
+const APP = 'https://app.example.com';
+const ACTIONS = new Set(['resize', 'open-page']);
+window.addEventListener('message', (event) => {
+  if (event.origin !== APP || event.source !== frame.contentWindow) return;   // exact origin AND the window you opened
+  const { type, height, page } = Object(event.data);
+  if (!ACTIONS.has(type)) return;
+  if (type === 'resize' && Number.isInteger(height) && height > 0 && height < 5000) frame.style.height = `${height}px`;
+  if (type === 'open-page' && Object.hasOwn(PAGES, page)) location.assign(PAGES[page]);   // a name from your own list, never a URL from the message
+});
+frame.contentWindow.postMessage({ type: 'ready' }, APP);                      // never '*'
+```
 
 ## 9. SRI and third-party scripts (PCI DSS 6.4.3 / 11.6.1)
 
@@ -279,6 +291,33 @@ UPDATE accounts SET balance = balance - :amt WHERE id = :id AND balance >= :amt;
 CREATE UNIQUE INDEX one_redemption ON redemptions(coupon_id, user_id);
 ```
 Also: `SELECT ... FOR UPDATE` inside a transaction, or the right isolation level with serialization-failure retries. Use **idempotency keys** for payment and order APIs: store the key + request hash + response under a unique constraint, return the stored response on retry, and reject the same key with a different body. Recompute prices server-side. Validate state transitions with an explicit state machine. Validate quantity ranges. Test with parallel requests (Burp/Turbo Intruder single-packet, or a test harness using `asyncio.gather` / `Promise.all`).
+
+**An outside service in the middle (reserve, call, settle).** Playbook §32 explains the steps. The sample was run with SQLite and a fake provider (`FOR UPDATE` left out there; keep it for PostgreSQL and MySQL). `db`, `provider` and `Refused` are yours; a unique constraint on `request_key` stops two parallel requests with one key.
+```python
+def refund(db, provider, payment_id, amount, request_key):
+    with db.transaction():                       # 1. reserve: lock the payment, count every refund that has not failed
+        row = db.one("SELECT payment_id, amount, state FROM refunds WHERE request_key = ?", request_key)
+        if row is None:
+            paid = db.one("SELECT amount FROM payments WHERE id = ? FOR UPDATE", payment_id)["amount"]
+            used = db.one("SELECT COALESCE(SUM(amount), 0) AS n FROM refunds WHERE payment_id = ? AND state <> 'failed'", payment_id)["n"]
+            if amount <= 0 or used + amount > paid:
+                raise Refused("more than what is left")
+            row = db.insert("refunds", payment_id=payment_id, amount=amount, request_key=request_key, state="pending")
+        elif (row["payment_id"], row["amount"]) != (payment_id, amount):
+            raise Refused("this key was used for another refund")
+    if row["state"] != "pending":
+        return row["state"]
+    try:                                         # 2. call, outside any transaction, with the stored key
+        provider.refund(payment_id, amount, idempotency_key=request_key)
+        state = "done"
+    except provider.Declined:                    # a clear "no" is the only thing that frees the amount
+        state = "failed"
+    except provider.Unknown:                     # timeout, broken connection, 5xx: it may have happened
+        return "pending"                         # a job repeats step 2 with the same key
+    with db.transaction():                       # 3. settle: only a pending row moves
+        db.run("UPDATE refunds SET state = ? WHERE request_key = ? AND state = 'pending'", state, request_key)
+    return state
+```
 
 ## 14a. Prototype pollution and parameter pollution (CWE-1321, CWE-235)
 
