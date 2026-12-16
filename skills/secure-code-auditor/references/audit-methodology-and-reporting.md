@@ -329,7 +329,7 @@ Evidence for [SECURITY_AUDIT_<date>.md](SECURITY_AUDIT_<date>.md). Every cell co
 ## 4. Attack surface and threat model   (trust boundaries, STRIDE rows)
 ## 5. Service contracts      (methodology, "Service contract table"; N values passed, N rows)
 ## 6. Files read             (read fully / read partly / not read, with counts)
-## 7. Web test checklist     (web app or API: one row per test in web-pentest-checklist.md: test, result, evidence `file:line`, reason or live check; N tests, N finding / fine / n.a. / open)
+## 7. Web test checklist     (web app or API: one row per test and per extra class in web-pentest-checklist.md (134 + 21 rows): test, result, evidence `file:line`, reason or live check; N tests, N finding / fine / n.a. / open)
 ```
 Section 1 is required for every API. Sections 2 and 3 are required when the app has model-callable tools or an agent loop, section 5 when there are two or more deployable services, section 6 when the repository is above roughly 10,000 lines or 200 files. A section that does not apply keeps its number and one line that says why. A cell that is a finding candidate names the finding ID once it has one.
 

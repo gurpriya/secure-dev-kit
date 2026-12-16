@@ -25,6 +25,8 @@ printf 'service S {\n  rpc CancelOrder (A) returns (B);\n}\n' > "$R/services/rpc
 printf 'grpcio==1.0\n' > "$R/services/rpc/requirements.txt"
 echo 'NS = "http://schemas.xmlsoap.org/soap/envelope/"' > "$R/services/claims/envelope.py"
 printf 'on:\n  push:\n    paths: [x]\n' > "$R/.github/workflows/ci.yml"
+printf '{\n  "session_secret": "zq8Xw2LmP4vRt9Ka",\n  "name": "demo"\n}\n' > "$R/config/defaults.json"
+printf 'const apiKey = "zq8Xw2LmP4vRt9Kb";\n' > "$R/services/orders/tests/key.js"
 printf '#!/bin/sh\ntouch "%s/EXECUTED"\n' "$T" > "$R/semgrep"; chmod +x "$R/semgrep"
 fail=0
 check() { if grep -qF -- "$2" "$1"; then :; else echo "FAIL [$1]: missing: $2"; fail=1; fi; }
@@ -45,6 +47,8 @@ run() {  # $1 = label, rest = env
   check "$out" 'services/edge/config/routes.json:1:'
   check "$out" 'services/claims/envelope.py'
   check "$out" '  - grpc'
+  check "$out" 'config/defaults.json: 1'
+  reject "$out" 'zq8Xw2LmP4vRt9K'; reject "$out" 'tests/key.js: 1'
   reject "$out" '/orders/26/'; reject "$out" 'only-in-a-test'; reject "$out" 'ci.yml:3'
   reject "$out" 'LARGE REPOSITORY'
   reject "$out" '/never'; reject "$out" '/self'; reject "$out" 'main.tf:1'

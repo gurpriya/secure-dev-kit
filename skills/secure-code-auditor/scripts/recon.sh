@@ -190,6 +190,15 @@ hr "Possible secret files (names only, contents NOT shown)"
 match_files -i '(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.key|id_rsa|id_ed25519|[^/]*\.p12|[^/]*\.pfx|credentials(\.json)?|secrets?\.(ya?ml|json)|service-account[^/]*\.json|\.npmrc|\.pypirc|\.netrc)$' \
   | grep -v -E '\.example|\.sample|\.template' | head -30 | clean
 
+hr "Files with secret-like values (names and counts only, values NOT shown; tests left out)"
+# A key name such as secret, password, token or api_key, then : or =, then a quoted value of 12+ characters.
+SECRET_VALUE_RE="(secret|passw(or)?d|api[_-]?key|access[_-]?key|token|private[_-]?key|signing[_-]?key)[\"']?[[:space:]]*[:=][[:space:]]*[\"'][^\"'[:space:]]{12,}[\"']"
+SEARCH -i -e "$SECRET_VALUE_RE" | LC_ALL=C awk -v test_re="$TEST_RE" '
+  { if (!match($0, /:[0-9]+:/)) next; path = substr($0, 1, RSTART - 1)
+    if (path ~ test_re || path ~ /\.(example|sample|template)/) next
+    if (!(path in n)) order[++k] = path; n[path]++ }
+  END { for (i = 1; i <= k && i <= 30; i++) printf "%s: %d\n", order[i], n[order[i]]; if (!k) print "(none found)" }' | clean
+
 hr "Entry-point candidates (routes/handlers, per folder; tests left out)"
 # Patterns contain capitals, so rg's smart-case is case-sensitive; grep matches that.
 # [[:alnum:]_]* catches sub-routers such as invoiceRouter.get( / adminApp.use(.
