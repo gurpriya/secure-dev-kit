@@ -64,10 +64,51 @@ SEARCH_IN() {
 match_files() { grep -E "$@" "$LIST"; }
 # Search contents of the cached file list. Args are grep/rg options + patterns.
 SEARCH() { SEARCH_IN "$LIST0" "$@"; }
+# Test and fixture paths (matched against the path only, never the line's text).
+TEST_RE='(^|/)(tests?|__tests__|specs?|e2e|fixtures?|__mocks__)/|(^|/)test_[^/]*$|[._-](test|spec)\.[A-Za-z]+$|_(test|spec)\.[A-Za-z]+$'
+# Reads "path:line:text" lines, leaves test files out, and prints them per folder:
+# a count for every folder, then its first lines. Folders that only hold services
+# (services/, apps/, packages/ ...) are split one level deeper. One folder alone gets
+# 60 lines, several get 25 each, so that one service cannot hide the others.
+by_folder() {
+  cut -c1-300 | LC_ALL=C awk -v test_re="$TEST_RE" '
+    {
+      if (!match($0, /:[0-9]+:/)) next
+      path = substr($0, 1, RSTART - 1)
+      if (path ~ test_re) { tests++; next }
+      n = split(path, part, "/")
+      if (n == 1) dir = "(top level)"
+      else if (n > 2 && part[1] ~ /^(services?|apps?|packages|libs?|modules|projects|components|cmd|backend|microservices)$/) dir = part[1] "/" part[2]
+      else dir = part[1]
+      if (!(dir in count)) order[++dirs] = dir
+      line[dir, ++count[dir]] = $0
+    }
+    END {
+      max = (dirs > 1) ? 25 : 60
+      for (i = 1; i <= dirs; i++) {
+        dir = order[i]
+        printf "%s: %d\n", dir, count[dir]
+        for (j = 1; j <= count[dir] && j <= max; j++) print "  " line[dir, j]
+        if (count[dir] > max) printf "  ... %d more, not shown (run recon.sh on this folder to see more)\n", count[dir] - max
+      }
+      if (!dirs) print "(none found)"
+      if (tests) printf "(%d lines in test files left out)\n", tests
+    }' | clean
+}
 
 hr "Repository"
 echo "Path: $(pwd)" | clean
 echo "Search engine: $MODE ($(wc -l < "$LIST" | tr -d ' ') files)"
+# Size of the code and configuration a person wrote (lockfiles, images and data left out).
+match_files -i '\.(py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|java|kt|kts|swift|m|mm|go|rb|php|cs|rs|c|cc|cpp|h|hpp|dart|scala|sh|sql|proto|graphql|tf|bicep|ya?ml|html|xml)$' \
+  | grep -v -E '(^|/)(pnpm-lock\.yaml|[^/]*\.lock)$' | LC_ALL=C tr '\n' '\0' > "$TMP/code0"
+code_files="$(LC_ALL=C tr -cd '\000' < "$TMP/code0" | wc -c | tr -d ' ')"
+code_lines=0
+if [ "$code_files" -gt 0 ]; then code_lines="$(xargs -0 cat -- < "$TMP/code0" 2>/dev/null | wc -l | tr -d ' ')"; fi
+echo "Size: $code_files code and config files, $code_lines lines"
+if [ "$code_files" -gt 200 ] || [ "$code_lines" -gt 10000 ]; then
+  echo "LARGE REPOSITORY: follow the fixed order and the stopping rule, and list the files read fully, partly and not at all (methodology file, 'Large repos, exclusions and coverage')."
+fi
 # Read HEAD without running git (a hostile .git/config could otherwise run code,
 # e.g. via core.fsmonitor).
 GITDIR=""
@@ -108,16 +149,21 @@ fw_found=0
 if [ -s "$TMP/deps0" ]; then
   for pat in '"express"' '"@nestjs/core"' '"next"' '"react"' '"@angular/core"' '"vue"' '"svelte"' '"fastify"' '"koa"' \
              'django' 'flask' 'fastapi' 'spring-boot' 'ktor' 'Microsoft.AspNetCore' 'gin-gonic' 'labstack/echo' 'gofiber' 'go-chi/chi' 'gorilla/mux' 'graphql' 'twig/twig' 'phpmailer' \
-             'laravel/framework' 'symfony/' 'rails' 'actix-web' 'axum' 'openai' 'anthropic' 'langchain' 'llama' 'transformers'; do
+             'laravel/framework' 'symfony/' 'rails' 'actix-web' 'axum' 'starlette' 'aiohttp' 'tornado' 'grpc' 'spyne' 'zeep' 'okhttp' 'retrofit' 'openai' 'anthropic' 'langchain' 'llama' 'transformers'; do
     if xargs -0 grep -l -i -F -- "$pat" < "$TMP/deps0" >/dev/null 2>&1; then
-      echo "  - $pat"; fw_found=1
+      echo "  - $pat"
+      # Client-side and model libraries say nothing about how the server routes requests.
+      case "$pat" in
+        '"react"'|'"vue"'|'"svelte"'|'"@angular/core"'|zeep|okhttp|retrofit|openai|anthropic|langchain|llama|transformers) ;;
+        *) fw_found=1 ;;
+      esac
     fi
   done
 else
   echo "  (no dependency manifests found)"
 fi
 if [ "$fw_found" = 0 ]; then
-  echo "  (no known framework: if this app serves HTTP, its router is hand-written, e.g. node:http,"
+  echo "  (no known server framework: if this app serves HTTP, its router is hand-written, e.g. node:http,"
   echo "   http.server or net/http with its own dispatch. Build the route list from the router's"
   echo "   registration calls; see the entry-point candidates below and the methodology file, Recon.)"
 fi
@@ -144,7 +190,7 @@ hr "Possible secret files (names only, contents NOT shown)"
 match_files -i '(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.key|id_rsa|id_ed25519|[^/]*\.p12|[^/]*\.pfx|credentials(\.json)?|secrets?\.(ya?ml|json)|service-account[^/]*\.json|\.npmrc|\.pypirc|\.netrc)$' \
   | grep -v -E '\.example|\.sample|\.template' | head -30 | clean
 
-hr "Entry-point candidates (routes/handlers; first 60)"
+hr "Entry-point candidates (routes/handlers, per folder; tests left out)"
 # Patterns contain capitals, so rg's smart-case is case-sensitive; grep matches that.
 # [[:alnum:]_]* catches sub-routers such as invoiceRouter.get( / adminApp.use(.
 {
@@ -163,13 +209,27 @@ SEARCH -e '[[:alnum:]_]*([Rr]outer|[Aa]pp|[Ss]erver)\.(get|post|put|patch|delete
 # match Terraform `resource "aws_..."` and plenty of prose.
 match_files '(^|/)routes(\.rb|/[^/]*\.rb)$' | LC_ALL=C tr '\n' '\0' > "$TMP/routes0"
 SEARCH_IN "$TMP/routes0" -e '^[[:space:]]*(get|post|put|patch|delete|match|root|resources?|namespace|scope)[[:space:]]*[("'\'':]'
-} | head -60 | cut -c1-300 | clean
+} | by_folder
 # Hand-written routers (router.add("GET", "/x", h)) and Flask/aiohttp add_url_rule/add_route
 # are covered by the last two patterns above.
 if match_files '\.php$' >/dev/null; then
   echo "PHP page entry points (each file under public/web/www is its own route):"
   match_files '(^|/)(public|web|www|htdocs)/[^/]*\.php$' | head -30 | clean
 fi
+
+hr "gRPC methods (rpc lines in *.proto, per folder)"
+match_files '\.proto$' | LC_ALL=C tr '\n' '\0' > "$TMP/proto0"
+SEARCH_IN "$TMP/proto0" -e '^[[:space:]]*rpc[[:space:]]+[A-Za-z_]' | by_folder
+
+hr "Gateway and route files (JSON/YAML with prefix, upstream or paths; per folder)"
+# tsconfig "paths" and workflow "paths:" filters are something else.
+match_files '\.(json|ya?ml)$' | grep -v -E '(^|/)(tsconfig[^/]*\.json|jsconfig\.json|package(-lock)?\.json|pnpm-lock\.yaml|\.github/.*)$' \
+  | LC_ALL=C tr '\n' '\0' > "$TMP/route_conf0"
+SEARCH_IN "$TMP/route_conf0" -e '"(prefix|upstream|paths)"[[:space:]]*:|^[[:space:]]*-?[[:space:]]*(paths|upstream|prefix):' | by_folder
+
+hr "SOAP / WSDL (files, first 20; tests left out)"
+SEARCH -i -l -e 'soapaction|soapenv|soap:envelope|schemas\.xmlsoap\.org|www\.w3\.org/2003/05/soap|wsdl|(^|[^a-z])soap([^a-z]|$)' \
+  | grep -v -i -E '\.(md|txt|lock)$|(^|/)package-lock\.json$' | grep -v -E "$TEST_RE" | sort -u | head -20 | clean
 
 hr "Auth-related code (matching lines per file, most first; top 30)"
 # Ranked by number of matching lines so the files that implement auth come before

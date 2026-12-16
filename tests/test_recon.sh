@@ -15,6 +15,16 @@ echo 'app.get("/self")' > "$R/security-audit/x.js"
 echo 'resource "aws_s3_bucket" "b" {}' > "$R/infra/main.tf"
 printf '  resources :invoices\n' > "$R/config/routes.rb"
 echo 'ref: refs/heads/main' > "$R/.git/HEAD"; echo abc123 > "$R/.git/refs/heads/main"
+# A second folder with more routes than one folder may print, plus tests, gRPC, SOAP and a gateway file.
+mkdir -p "$R/services/orders/tests" "$R/services/edge/config" "$R/services/rpc/protos" "$R/services/claims" "$R/.github/workflows"
+i=1; while [ "$i" -le 30 ]; do echo "app.get(\"/orders/$i/test/x\", h)"; i=$((i+1)); done > "$R/services/orders/routes.js"
+echo 'app.post("/only-in-a-test", h)' > "$R/services/orders/tests/a.js"
+echo 'app.post("/only-in-a-test-file", h)' > "$R/services/orders/routes.test.js"
+echo '{"routes":[{ "prefix": "/shop/", "upstream": "orders" }]}' > "$R/services/edge/config/routes.json"
+printf 'service S {\n  rpc CancelOrder (A) returns (B);\n}\n' > "$R/services/rpc/protos/s.proto"
+printf 'grpcio==1.0\n' > "$R/services/rpc/requirements.txt"
+echo 'NS = "http://schemas.xmlsoap.org/soap/envelope/"' > "$R/services/claims/envelope.py"
+printf 'on:\n  push:\n    paths: [x]\n' > "$R/.github/workflows/ci.yml"
 printf '#!/bin/sh\ntouch "%s/EXECUTED"\n' "$T" > "$R/semgrep"; chmod +x "$R/semgrep"
 fail=0
 check() { if grep -qF -- "$2" "$1"; then :; else echo "FAIL [$1]: missing: $2"; fail=1; fi; }
@@ -27,6 +37,16 @@ run() {  # $1 = label, rest = env
   check "$out" 'invoiceRouter.get'
   check "$out" 'config/routes.rb:1:'
   check "$out" 'Branch: main'
+  check "$out" 'services/orders: 30'
+  check "$out" '/orders/25/'
+  check "$out" '... 5 more, not shown'
+  check "$out" '(2 lines in test files left out)'
+  check "$out" 'rpc CancelOrder'
+  check "$out" 'services/edge/config/routes.json:1:'
+  check "$out" 'services/claims/envelope.py'
+  check "$out" '  - grpc'
+  reject "$out" '/orders/26/'; reject "$out" 'only-in-a-test'; reject "$out" 'ci.yml:3'
+  reject "$out" 'LARGE REPOSITORY'
   reject "$out" '/never'; reject "$out" '/self'; reject "$out" 'main.tf:1'
 }
 run grep PATH="/usr/bin:/bin" RECON_RG=
@@ -39,6 +59,11 @@ if [ -n "$RG" ]; then
 else
   echo "skip: ripgrep not found (set RECON_RG to test it)"
 fi
+# A repository above the size limit says so.
+mkdir -p "$T/big"; i=1; while [ "$i" -le 201 ]; do echo 'x = 1' > "$T/big/f$i.py"; i=$((i+1)); done
+bash "$RECON" "$T/big" > "$T/big.out" 2>&1
+check "$T/big.out" 'Size: 201 code and config files, 201 lines'
+check "$T/big.out" 'LARGE REPOSITORY'
 [ ! -e "$T/EXECUTED" ] || { echo "FAIL: project code was executed"; fail=1; }
 [ "$fail" = 0 ] && echo "recon tests: OK"
 exit "$fail"

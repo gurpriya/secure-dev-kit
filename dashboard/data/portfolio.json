@@ -402,7 +402,7 @@
         {
           "id": "SCA-2026-114",
           "fingerprint": "a8948c893b618676",
-          "title": "Mass assignment lets user set role=admin",
+          "title": "Mass assignment lets user set their own discount",
           "severity": "high",
           "confidence": "confirmed",
           "category": "A01:2025 Broken Access Control",
@@ -840,7 +840,7 @@
         {
           "id": "SCA-2026-301",
           "fingerprint": "e8e727891eb20109",
-          "title": "Mass assignment lets user set role=admin",
+          "title": "Mass assignment lets user set their own discount",
           "severity": "high",
           "confidence": "possible",
           "category": "A01:2025 Broken Access Control",

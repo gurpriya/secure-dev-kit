@@ -7,8 +7,8 @@ Use this file to label every finding with the right IDs. Labels matter: assessor
 2. **Dual-label OWASP Top 10**: `A01:2025 (A10:2021)` for SSRF, `A03:2025 (A06:2021)` for vulnerable components, `A03:2025 (A08:2021)` for CI/CD pipeline findings, and so on. Many orgs still report against 2021.
 3. **Dual-label LLM risks**: `LLM06:2025 / LLM03:2026` for Excessive Agency. The 2026 list renumbered the entries.
 4. **Version-prefix ASVS IDs**: `v5.0.0-8.2.1`, never bare `8.2.1`. Numbering changes between ASVS versions.
-5. Take exact ASVS requirement IDs from the verified table in §5.1. For anything not in that table, cite the chapter and section (`ASVS v5.0.0 V8.2 General Authorization Design`) instead of a requirement number. A wrong specific ID is worse than a correct chapter and section.
-6. **Where labels go in findings.json**: `category` = one OWASP Top 10:2025 label (e.g. `A01:2025 Broken Access Control`; API/LLM/CICD IDs may be appended after it). Exactly one: where §6 names alternatives, pick by the rule in that row (hard-coded password, API key or token: A07; hard-coded crypto key: A04; secret literal in a Dockerfile, compose, Helm or CI file: A02; CI/CD pipeline weakness: A03); `cwe` = array of `CWE-<n>`; `asvs` = array of `v5.0.0-x.y.z` from §5.1 (or the chapter and section, e.g. `v5.0.0 V8.2`, when the finding is not in that table); `compliance` = control IDs only when a target was named.
+5. Take exact ASVS requirement IDs from the verified table in §5.1. If none fits, use the chapter: `v5.0.0 V8`. These two forms, `v5.0.0-x.y.z` and `v5.0.0 Vn`, are the only ones, in the report and in findings.json: no section form (`V8.2`), no chapter name, no `ASVS` in front. A wrong specific ID is worse than a correct chapter.
+6. **Where labels go in findings.json**: `category` = one OWASP Top 10:2025 label (e.g. `A01:2025 Broken Access Control`; API/LLM/CICD IDs may be appended after it). Exactly one: where §6 names alternatives, pick by the rule in that row (hard-coded password, API key or token: A07; hard-coded crypto key: A04; secret literal in a Dockerfile, compose, Helm or CI file: A02; CI/CD pipeline weakness: A03); `cwe` = array of `CWE-<n>`; `asvs` = array of `v5.0.0-x.y.z` from §5.1 (or the chapter, `v5.0.0 V8`, when none fits; no other form); `compliance` = control IDs only when a target was named.
 
 | List | Current edition | Notes |
 |---|---|---|
@@ -238,11 +238,11 @@ Dropped from the 2024 list (from memory; verify): 287, 269, 119, 798, 190, 400. 
 | V16 Security Logging and Error Handling | Security event logging, log-injection prevention, no secrets in logs, generic errors, fail closed | A09, A10; CWE-117/209/532/636/755 |
 | V17 WebRTC | TURN, SRTP and DTLS settings; only if WebRTC is used | n/a |
 
-Exact requirement IDs for common findings are in §5.1 below, verified against the official ASVS 5.0.0 export. For anything not in that table, cite the chapter and section.
+Exact requirement IDs for common findings are in §5.1 below, verified against the official ASVS 5.0.0 export. For anything not in that table, cite the chapter as `v5.0.0 Vn`.
 
 ### 5.1 Exact requirement IDs for common findings
 
-Every ID and level below was checked against the official ASVS 5.0.0 export. Paraphrases are this skill's own wording, not the requirement text. Levels are listed in the same order as the IDs. "No exact match found" means the standard has no single requirement for that finding: cite the chapter and section shown, and do not invent a number.
+Every ID and level below was checked against the official ASVS 5.0.0 export. Paraphrases are this skill's own wording, not the requirement text. Levels are listed in the same order as the IDs. "No exact match found" means the standard has no single requirement for that finding: cite its chapter as `v5.0.0 Vn` (the section name in the cell is only for finding the place), and do not invent a number.
 
 | Finding type | ASVS 5.0.0 requirement ID(s) | Level | What the requirement asks for (paraphrase) |
 |---|---|---|---|
@@ -343,18 +343,18 @@ Every ID and level below was checked against the official ASVS 5.0.0 export. Par
 | Memory safety (overflow, use-after-free) | `v5.0.0-1.4.1`, `v5.0.0-1.4.2`, `v5.0.0-1.4.3` | L2, L2, L2 | Memory-safe operations, integer overflow checks, freed memory not reused |
 | Webhook signature not verified | V13 Configuration (no exact requirement) | n/a | Nearest: `v5.0.0-13.2.1` (L2, calls between components are authenticated). Lead with CWE-345/347 |
 | Client-controlled price, amount or total | V2 Validation and Business Logic (no exact requirement) | n/a | Nearest: `v5.0.0-2.2.2` (L1, server-side validation) and `v5.0.0-2.3.2` (L2, business limits enforced). Lead with CWE-602/472 |
-| CSV / formula injection in exports | V1 Encoding and Sanitization, V1.2 (exact ID not verified here) | n/a | Cite `ASVS v5.0.0 V1.2`; cells starting with `=`, `+`, `-`, `@`, tab or CR must be neutralised. Lead with CWE-1236 |
+| CSV / formula injection in exports | V1 Encoding and Sanitization, V1.2 (exact ID not verified here) | n/a | Cite `v5.0.0 V1`; cells starting with `=`, `+`, `-`, `@`, tab or CR must be neutralised. Lead with CWE-1236 |
 | CI/CD pipeline findings (untrusted PR code with secrets, script injection, unpinned actions, over-privileged token) | V15 Secure Coding and Architecture (no exact requirement) | n/a | ASVS is an application standard: lead with `CICD-SEC-<n>` and the CWE; nearest `v5.0.0-15.2.4` (L3) only for dependency or action sources |
 | Hard-coded fallback secret (`env or 'changeme'`) | `v5.0.0-13.3.1` | L2 | Same requirement as secrets in source; add CWE-1188 |
 | Agent and LLM findings (tools, MCP, memory, approvals, agent-to-agent endpoints, plugins, guardrails, model caches) | ASVS 5.0.0 has no requirements written for LLM features | n/a | Cite the row of the web class the weakness comes down to (a tool or endpoint without its own check: the BFLA, BOLA or tenant-isolation row; an unauthenticated agent endpoint: the "Missing authentication" row; code or command execution through a tool or plugin: the `eval` or OS command row; outbound fetch: the SSRF row; rendering: the XSS rows) and lead with the LLM Top 10 IDs of both editions and the CWE |
 | Dynamic dispatch on a name chosen by a user or a model (unsafe reflection) | V1 Encoding and Sanitization (no exact requirement) | n/a | Nearest: `v5.0.0-1.3.2` (L1, dynamic code execution avoided). Lead with CWE-470 |
 | Argument injection (a value read as a command-line option) | `v5.0.0-1.2.5` | L1 | Same requirement as OS command injection; add CWE-88 |
-| Untrusted search path or environment for a child process (`PATH`, `HOME`, working directory) | V15 Secure Coding and Architecture (no exact requirement) | n/a | Cite `ASVS v5.0.0 V15`; lead with CWE-426/CWE-427 |
-| Audit log that the application, a tenant or an agent can change or delete | V16 Security Logging and Error Handling (exact ID not verified here) | n/a | Cite `ASVS v5.0.0 V16` (protection of logs); lead with A09:2025 and CWE-862 for the missing restriction |
-| API inventory gaps: undocumented (shadow) routes, old versions still mounted, spec drift | V4 API and Web Service / V13 Configuration (no exact requirement) | n/a | Lead with API9:2023 and the CWE of the missing check on that route (CWE-306/862); cite `ASVS v5.0.0 V13` for exposed endpoints that should not exist |
+| Untrusted search path or environment for a child process (`PATH`, `HOME`, working directory) | V15 Secure Coding and Architecture (no exact requirement) | n/a | Cite `v5.0.0 V15`; lead with CWE-426/CWE-427 |
+| Audit log that the application, a tenant or an agent can change or delete | V16 Security Logging and Error Handling (exact ID not verified here) | n/a | Cite `v5.0.0 V16` (protection of logs); lead with A09:2025 and CWE-862 for the missing restriction |
+| API inventory gaps: undocumented (shadow) routes, old versions still mounted, spec drift | V4 API and Web Service / V13 Configuration (no exact requirement) | n/a | Lead with API9:2023 and the CWE of the missing check on that route (CWE-306/862); cite `v5.0.0 V13` for exposed endpoints that should not exist |
 | Signed link or request where a value the server acts on is outside the signature | V11 Cryptography (no exact requirement) | n/a | Cite the chapter; lead with CWE-345/CWE-347 (playbook §62) |
 
-For anything not in this table, cite the chapter and section (for example `ASVS v5.0.0 V10.4 OAuth Authorization Server`), not a guessed requirement number. Requirements whose text says "documentation defines" (V2.1, V6.1, V7.1, V8.1, V11.1, V13.1, V15.1, V16.1) stay "Manual verification needed".
+For anything not in this table, cite the chapter (for example `v5.0.0 V10`), not a guessed requirement number. Requirements whose text says "documentation defines" (V2.1, V6.1, V7.1, V8.1, V11.1, V13.1, V15.1, V16.1) stay "Manual verification needed".
 
 Source: official OWASP ASVS 5.0.0 export, tag `v5.0.0`, https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.flat.json (345 requirements, V1–V17), fetched 2026-12-07.
 

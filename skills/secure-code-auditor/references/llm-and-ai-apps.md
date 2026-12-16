@@ -4,6 +4,11 @@
 
 ## Grep first (run from the repo root)
 ```bash
+# NOISE IN A REPOSITORY WITH MORE THAN THE AGENT. Run the lines as printed first, until you know which folder the agent lives in
+# (recon.sh, "Agent parts seen"). Only then narrow the hand-rolled-agent lines below: replace the final `.` with that folder, or add
+# exclusions such as  -g '!*.y*ml' -g '!mobile/**' -g '!web/**' . Never exclude a folder or file type that holds the agent, its prompts, its tool
+# list or its settings: agents also live in web folders (server routes of a web framework) and are configured in YAML. An exclusion
+# that hides them looks like "no findings". The line about rendered output (markdown, images) always covers the web and mobile clients.
 # SOURCES: model and tool output. Trace each result variable FORWARD to exec/SQL/HTML/file/URL sinks:
 # output is often stored under a neutral name (cmd, sql, html), so sink-name greps alone miss it.
 rg -n 'choices\[0\]\.message\.content|\.content\[0\]\.text|output_text|tool_calls|tool_use|\.invoke\(|generate_content\(' .
@@ -45,6 +50,7 @@ rg -n -i -g '!*.md' -e 'checkpoint|resume|plan\.json|load_?(plan|state)|read_?(p
 # OTHER AGENT PLUMBING (§13)
 rg -n -i -g '!*.md' -e 'cache\w*\.(get|set|put)\(|cache_?key|cacheable|(key|hash)\w*\s*=.{0,60}(prompt|messages|model)' .   # model-result and prompt caches: are tenant, user permissions, system prompt, tools and model version all in the key?
 rg -n -i -g '!*.md' -e 'classif|guardrail|moderat|\bscreen\w*\(|content_?filter|safety_?check' .   # guardrails: which roles and which tool arguments and outputs are screened? what happens on error, timeout or oversize input?
+rg -n -i -g '!*.md' -e 'normali[sz]e\(|unicodedata|NFKC|NFKD' .   # §13 text normalisation: compare its POSITION with the filter call from the line above, in every entry point. Filter first and normalise afterwards = bypass with full-width or zero-width characters
 rg -n -U -i -g '!*.md' -e 'catch[^{\n]*\{[^}]{0,200}(allow\w*|ok|safe|pass\w*)["\x27]?\s*[:=]\s*true' -e 'except[^\n]*:\s*\n[^\n]*\n?[^\n]*return\s+(True|\{[^}\n]*(allow\w*|ok|safe)["\x27]?\s*:\s*True)' .   # a check that answers "allowed" when it throws or times out (fail open)
 rg -n -i -g '!*.md' -e 'compact|summari[sz]e|truncate_?(history|messages|context)|trim_?(history|messages)' .   # context compaction: which role does the summary get? tool or retrieved text must not come back as user or system text
 rg -n -i -g '!*.md' -e 'audit\w*\.(update|amend|annotate|edit|delete|remove|splice|pop|clear|set)\w*\(|audit_?(annotate|edit|update|delete|amend)|(update|delete|truncate)\b.{0,30}\baudit' .   # audit log: can a model-callable tool change or delete entries?
@@ -71,6 +77,12 @@ Greps find the files. These two tables find the flaws: in the trial that shaped 
 - plan, state and checkpoint files the loop loads from the repository or disk: whoever can write the file (the agent itself, a tool, a pull request, the repository being worked on) steers the next run;
 - an agent name the model chooses in a hand-off (`to`, `next_agent`): is it checked against a fixed list, and does the target get more rights than the sender?
 Put the channel in the "Tool" column (`structured output: action`, `plan file .agent/plan.json`) and fill the other cells the same way. Fix: fix-playbooks-code.md §64.
+
+**Add one row for each check that stands between the model and a tool:** the approval, the second-model reviewer, the audit entry (its digest or signature) and the result cache (its key). Put the check in the "Tool" column (`check: approval`, `check: reviewer`, `check: audit digest`, `check: cache key`) and answer one question in the "Arguments the model controls" cell: **which fields does the check cover, and which fields that change the effect are missing?** Examples of a missing field: the approval covers the tool name but not the amount or the record; the reviewer reads the agent's own description instead of the real arguments; the digest leaves out the user or the result; the cache key leaves out the role. Each missing field is a finding candidate (playbooks §45, §65, §68, §69).
+
+| Tool | What it can change or reach | Whose identity it runs as | Where tenant/role is checked inside the tool | Arguments the model controls | Approval needed? | Reachable from untrusted content? |
+|---|---|---|---|---|---|---|
+| `check: approval` | releases `issue_credit` | approver's session | `approve.py:30` | covers: tool name, account. **Missing: amount** | is the approval | yes, the request text comes from the agent |
 
 How to read it: a tool **with side effects** (writes, sends, pays, runs code, changes roles, calls out) that is **reachable from untrusted content without a human** in between is a finding (severity anchors: audit-methodology-and-reporting.md, "Agent and LLM findings"). An empty "where checked" cell is a finding (fix-playbooks-code.md §49). An identity argument (`tenant`, `user_id`, `role`) or an approval flag in "arguments the model controls" is a finding (§49, §45). "Runs as": in a platform where every tool runs as the service by design, that alone is not a finding. It is one when the tool reaches data or actions beyond the run's own tenant, or beyond the role of whoever started the run (§44, §48).
 
@@ -371,7 +383,7 @@ An agent-to-agent endpoint lets *another agent* hand this app a task. The caller
 - **The card and the task are untrusted text.** Card fields and the task message enter the prompt as data in a non-system role with a length cap (§1); a card fetched from a URL goes through the SSRF guard.
 - The app's own card says nothing an attacker can use (internal hosts, tool names with side effects), and outbound tasks to other agents send only what that agent needs.
 
-Fix and test: fix-playbooks-code.md §63. Severity: an endpoint that starts runs with tools for anyone who knows a project ID is critical (methodology, "Agent and LLM findings").
+Fix and test: fix-playbooks-code.md §63. Severity: an endpoint that starts runs with tools for anyone who knows a project ID is critical, and so is one where an external caller chooses its own user or role (methodology, "Agent and LLM findings" and "Fixed anchors").
 
 ## 13. Agent plumbing that is easy to forget: caches, guardrails, compaction, audit logs, reviewers, plugins, child processes
 
@@ -379,7 +391,9 @@ Each of these is a few lines of glue in a hand-written agent, and each was a rea
 
 **Model-result and prompt caches (cross-tenant cache poisoning).** A cache that stores model answers must key on everything that decides the answer *and* everything that decides who may see it: tenant, the caller's permissions or role, the full message list including system prompt and retrieved context, the tool list, and the model name and version. A key built from the user message alone serves tenant A's answer (with A's data in it) to tenant B, and lets an attacker ask a question first to plant the answer a victim will get. Check what is hashed, whether tool-using or personalised calls are cached at all, and who can write entries. Playbook §65.
 
-**Guardrail coverage.** A guardrail (input classifier, moderation call, secret filter) is detection, not a boundary, but when the design relies on one, check three things. (1) *What it sees*: the last user message only, or also retrieved text, tool results, **tool arguments before the tool runs** and the final output? Arguments matter most: that is where a steered model does damage. (2) *What happens when it fails*: an exception, timeout or input over the size limit must mean "blocked" or "not screened, so no tools", never `allowed: true`. (3) *How it is bypassed*: text split across messages, base64 or another encoding, another language, a field the check does not read. Playbook §66.
+**Guardrail coverage.** A guardrail (input classifier, moderation call, secret filter) is detection, not a boundary, but when the design relies on one, check three things. (1) *What it sees*: the last user message only, or also retrieved text, tool results, **tool arguments before the tool runs** and the final output? Arguments matter most: that is where a steered model does damage. (2) *What happens when it fails*: an exception, timeout or input over the size limit must mean "blocked" or "not screened, so no tools", never `allowed: true`. (3) *How it is bypassed*: text split across messages, base64 or another encoding, another language, a field the check does not read, or characters that only *look* different: full-width letters (`ｉｇｎｏｒｅ`) and zero-width characters between letters.
+
+**Normalise first, then check, and check exactly the string that is sent to the model.** When the filter runs on the raw text and the app normalises it afterwards (Unicode NFKC, removal of invisible characters, decoding), the disguised text passes the filter and then turns into plain text. The right order is: decode and normalise once, run the check on the result, send that same variable to the model. Compare the order in **every entry point** (chat route, streaming, agent-to-agent task, webhook or e-mail, tool results, saved notes): one of them often has it right and another has not. Grep: `normali[sz]e\(|unicodedata|NFKC` in the block at the top; compare the line of each hit with the line of the filter call. Test with a blocked phrase in full-width characters and with zero-width characters in it. Playbook §66.
 
 **Context compaction.** When the history gets long the app summarises it. If the summary is built from tool results, web pages or retrieved text and is put back as a **system** or **user** message, untrusted text has been promoted: an instruction hidden in a web page now looks like something the user said. A summary keeps the lowest trust of anything it was built from, stays in a labelled data block, and never enters the system role. Playbook §67.
 
@@ -408,10 +422,10 @@ Each of these is a few lines of glue in a hand-written agent, and each was a rea
 - [ ] Training and feedback pipelines have provenance, review and eval gates
 - [ ] LLM-suggested dependencies never auto-installed (dependency controls in supply-chain-and-cicd.md §2)
 - [ ] MCP: servers and tools allowlisted and version-pinned, descriptions reviewed for changes, no token passthrough, tool handlers free of injection and traversal, local servers authenticated
-- [ ] Tool-by-tool table and prompt-route table filled in; no tool with side effects reachable from untrusted content without a human; no model-supplied tenant, user, role or approval flag
+- [ ] Tool-by-tool table (with a row for each approval, reviewer, audit digest and cache key) and prompt-route table filled in; no tool with side effects reachable from untrusted content without a human; no model-supplied tenant, user, role or approval flag
 - [ ] Hand-off keeps the caller's identity; memory writes are owned by the authenticated user and enter the prompt as data; approvals are bound, single-use and decided outside the model; unattended runs get a low role and a read-only tool set
 - [ ] Agent-to-agent endpoints authenticate each caller with its own credential; trust never comes from the card; replay refused
 - [ ] No dynamic dispatch on a model-chosen name without an allowlist; model plans and settings validated field by field before they touch config; plan and checkpoint files not writable by the agent or the repository under work
 - [ ] MCP client: server-initiated sampling and elicitation off or gated, no context returned, calls billed to the run; tokens keyed by server URL and issuer; stdio commands set by operators only
-- [ ] Model-result caches keyed by tenant, permissions, full prompt, tools and model version; guardrails cover tool arguments and outputs and fail closed; summaries keep the lowest trust of their sources; audit log append-only for the agent; reviewers check measured facts; plugins signed, pinned by hash, sandboxed and re-approved on change
+- [ ] Model-result caches keyed by tenant, permissions, full prompt, tools and model version; guardrails cover tool arguments and outputs, run after normalisation on exactly the string the model gets (every entry point), and fail closed; summaries keep the lowest trust of their sources; audit log append-only for the agent; reviewers check measured facts; plugins signed, pinned by hash, sandboxed and re-approved on change
 - [ ] Prompts, completions and tool calls logged with PII and secrets redacted and retention set; findings labeled with both LLM 2025 and 2026 IDs

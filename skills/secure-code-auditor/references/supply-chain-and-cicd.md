@@ -230,7 +230,7 @@ jobs:
 Org/repo settings: default token read-only; "Allow GitHub Actions to create and approve pull requests" off.
 
 ### 7.6 OIDC federation trust (CICD-SEC-2/6)
-- **Attack:** trust policy accepts `repo:org/*` or `repo:org/app:*`, so any branch, fork-PR-context workflow, or other repo can assume the deploy role.
+- **Attack:** trust policy accepts `repo:org/*` or `repo:org/app:*`, so any branch, fork-PR-context workflow, or other repo can assume the deploy role. A pattern without the slash (`repo:org*`) also matches **other organisations** whose name starts with `org`; anyone can register one.
 ```jsonc
 // VULNERABLE
 "Condition": { "StringLike": { "token.actions.githubusercontent.com:sub": "repo:org/*" } }

@@ -7,7 +7,7 @@
 rg --files -g '*Dockerfile*' . | while IFS= read -r f; do grep -qi '^USER' "$f" || echo "no USER: $f"; done   # runs as root
 rg -n -i -g '*Dockerfile*' -e '^FROM [^@]+$' -e '^FROM .*:latest' -e '^USER +(root|0)\b' -e '^RUN .*npm install\b' -e '^ADD https?://' -e 'curl [^|]*\| *(ba)?sh' -e '^(ARG|ENV) .*(KEY|TOKEN|SECRET|PASS)' .
 rg -n -i -g '*Dockerfile*' '^\s+\w*(KEY|TOKEN|SECRET|PASS)\w*=\S' .   # secret-like NAME=value on a continuation line of a multi-line ENV/ARG
-rg -n -i -g '*compose*.y*ml' -e '^\s*-?\s*\w*(DEBUG|KEY|TOKEN|SECRET|PASS)\w*\s*[:=]\s*\S' .   # compose environment: literal secrets and debug flags (a literal here is a finding even if it looks fake)
+rg -n -i -g '*compose*.y*ml' -e '^\s*-?\s*\w*(DEBUG|KEY|TOKEN|SECRET|PASS)\w*\s*[:=]\s*\S' .   # compose environment: literal secrets and debug flags (a literal here is a finding even if it looks fake: low at most when the file is for development and the code refuses the value elsewhere, otherwise rate by what the value opens)
 rg -n -g '*compose*.y*ml' 'privileged: *true|network_mode: *host|pid: *host|docker\.sock|SYS_ADMIN' .
 rg -n -g '*.y*ml' 'privileged: *true|host(Network|PID|IPC): *true|hostPath:|docker\.sock|containerd\.sock|SYS_ADMIN|NET_RAW|allowPrivilegeEscalation: *true|runAsUser: *0\b|Unconfined|image: .*:latest' .   # §3.1
 rg -n -g '*.y*ml' 'verbs: *\[ *"\*"|resources: *\[ *"\*"|apiGroups: *\[ *"\*"|name: *cluster-admin|system:(anonymous|unauthenticated)' .   # §3.3
@@ -16,6 +16,8 @@ rg -n -g '*.tf' -e '0\.0\.0\.0/0|::/0' -e 'publicly_accessible\s*=\s*true|encryp
 rg -n -g '*.tf' -g '*.json' -g '*.y*ml' -e '(actions|Action|resources|Resource)"?\s*[=:]\s*\[?\s*"\*"' -e 'iam:PassRole|iam:\*|iam:(Put|Attach)\w*Policy|iam:CreatePolicyVersion|iam:CreateAccessKey|iam:UpdateAssumeRolePolicy' -e 'Principal"?\s*[=:]\s*"\*"' .   # §4.1
 rg -n -g '*.tf' 'group\s*=\s*"all"|aws_snapshot_create_volume_permission|authorization_type\s*=\s*"NONE"|principal\s*=\s*"\*"|allUsers|allAuthenticatedUsers|google_service_account_key' .   # public AMI/snapshot, Lambda URL, GCP
 rg -n -g '*.bicep' -g '*.json' "allowBlobPublicAccess\"?: *true|minimumTlsVersion\"?: *'?\"?TLS1_[01]|sourceAddressPrefix\"?: *['\"](\*|Internet)" .   # §5
+rg -n -g '*.y*ml' -g '*.tf' -g '*.json' -e 'type"?\s*[:=]\s*["\x27]?(LoadBalancer|NodePort)\b' -e 'externalIPs:|load_balancer_type|internal\s*=\s*false' .   # §3.6 services reachable from outside: is each one meant to be public, and does it check its callers itself?
+rg -n -g '*.tf' -g '*.json' -g '*.y*ml' -e 'StringLike|token\.actions\.githubusercontent|repo:[^"\s]*\*|project_path:[^"\s]*\*|AssumeRoleWithWebIdentity|workload_identity_pool|attribute_condition|federatedIdentityCredentials' .   # §4.1 cloud roles that CI can assume: read the whole condition, and look for a missing slash before the `*`
 { git ls-files 2>/dev/null || rg --files --hidden -g '!.git' .; } | rg '\.tfstate|\.tfvars$'                                               # state/vars committed
 rg -n -g '*.tf' -e 'roles/(owner|editor)|roles/iam\.(serviceAccountTokenCreator|serviceAccountUser)|"Owner"|"Contributor"' -e 'require_ssl\s*=\s*false|ssl_mode\s*=\s*"ALLOW_UNENCRYPTED|ipv4_enabled\s*=\s*true|authorized_networks' -e 'uniform_bucket_level_access\s*=\s*false|public_network_access_enabled\s*=\s*true|min_tls_version\s*=\s*"TLS1_[01]"' .   # GCP/Azure: broad roles, public DBs, plaintext DB connections
 rg -n -g '*.y*ml' -e 'automountServiceAccountToken:\s*true|kind:\s*ClusterRoleBinding' .   # pair with any cluster-admin binding above
@@ -170,6 +172,7 @@ Render then scan (`helm template` -> trivy/kube-linter/checkov). Check `values.y
 
 ### 3.6 Ingress and load balancer TLS
 - **Attack:** an Ingress or listener serves HTTP only (or both, without redirect): credentials and session cookies cross networks in cleartext and HSTS can never be set. Ingress-nginx snippet annotations (`configuration-snippet`, `server-snippet`) let anyone who can create an Ingress inject nginx config and read the controller's service-account token; exposed admission webhooks in vulnerable ingress-nginx versions allowed RCE (IngressNightmare, 2025; check the controller version against advisories).
+- **Exposure:** a `Service` of `type: LoadBalancer` or `NodePort` is an entrance of its own, next to the gateway. If the service behind it believes identity headers or expects that the gateway has checked the login, anyone can call it and type the header (access-control-and-apis.md §14): usually critical. Fix: `ClusterIP` plus a NetworkPolicy that admits only the gateway. Add a row to the service contract table.
 - **Grep** (plus the block at the top): Ingress without `tls:`; `aws_lb_listener` with `protocol = "HTTP"` and no `redirect`; `ssl_policy` set to an old TLS 1.0/1.1 policy.
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -238,6 +241,7 @@ Account-wide IMDSv2: `aws ec2 modify-instance-metadata-defaults --http-tokens re
 ### 4.1 IAM privilege-escalation paths
 - **Attack:** the principal is not admin, but holds a permission that *grants* admin. Attacker steps with a compromised CI role or app role: 1) `iam:PassRole` on `*` + `lambda:CreateFunction` + `lambda:InvokeFunction` (or `ec2:RunInstances`, `glue:CreateDevEndpoint`, `cloudformation:CreateStack`, `ecs:RunTask`): launch compute with an admin role attached and run code as it; 2) `iam:CreatePolicyVersion`/`iam:SetDefaultPolicyVersion`, `iam:Put*Policy`/`iam:Attach*Policy` on itself: rewrite its own permissions; 3) `iam:CreateAccessKey`/`iam:CreateLoginProfile`/`iam:UpdateLoginProfile` on other users: become them; 4) `iam:UpdateAssumeRolePolicy` or `sts:AssumeRole` on `*`: trust itself into a stronger role; 5) `ssm:SendCommand`/`ssm:StartSession` on `*`: run commands on instances with stronger instance roles.
 - **Look for** (Grep-first block finds candidates): `iam:PassRole` with `resources = ["*"]` or no `iam:PassedToService` condition; `iam:*`, `iam:Put`, `iam:Attach`, `iam:CreatePolicyVersion`, `iam:CreateAccessKey`, `iam:UpdateAssumeRolePolicy` granted to app/CI roles; trust policies with `"AWS": "*"` or whole-account principals without conditions.
+- **OIDC trust (CI assumes a cloud role without a key):** the allowed subject must contain the full `org/repo:` followed by a branch, tag or environment, for example `repo:acme/shop:environment:production`. `repo:acme/*` lets every repository of the organisation in. `repo:acme*` **without a slash is worse**: it also matches other organisations whose name starts the same way (`acme-evil/x`), and anyone can register such a name. Whoever matches gets the deploy role, so rate it like leaked deploy credentials (critical). Details and the fixed form: supply-chain-and-cicd.md §7.6.
 ```hcl
 statement {                       # FIXED: PassRole only for one role, only to one service
   actions   = ["iam:PassRole"]
@@ -355,7 +359,7 @@ subprocess.run(["convert", os.path.join("/tmp", os.path.basename(key)), "out.png
 **Containers**
 - [ ] Non-root numeric `USER`, no `sudo`; base images minimal, multi-stage, pinned by digest (no `latest`).
 - [ ] No secrets in `ARG`/`ENV`/layers (BuildKit secret mounts); `.dockerignore` present; `ADD` only with `--checksum`; no `curl | sh`; registries allow-listed.
-- [ ] Compose: no `privileged`, host namespaces, docker.sock, or literal secrets.
+- [ ] Compose: no `privileged`, host namespaces, docker.sock, or literal secrets (severity rule: comment in the "Grep first" block).
 
 **Kubernetes / Helm**
 - [ ] Namespaces enforce PSS `restricted` (or `baseline` with documented exceptions); every container `allowPrivilegeEscalation: false`, `runAsNonRoot`, non-zero UID, `drop: [ALL]`, seccomp `RuntimeDefault`.
@@ -363,6 +367,7 @@ subprocess.run(["convert", os.path.join("/tmp", os.path.basename(key)), "out.png
 - [ ] Default-deny NetworkPolicy (ingress + egress) with explicit allows; metadata IP blocked.
 - [ ] RBAC: no wildcards, no workload `cluster-admin`, no cluster-wide `secrets` read, escalation verbs reviewed; `automountServiceAccountToken: false` unless needed.
 - [ ] No committed `kind: Secret`; secrets as files from an external store; etcd/Secrets encryption at rest with KMS (EKS `encryption_config`, GKE `database_encryption`, AKS KMS).
+- [ ] No `LoadBalancer`/`NodePort` service that relies on the gateway for its login check.
 - [ ] Every Ingress/LB listener serves TLS 1.2+ with HTTP→HTTPS redirect; no snippet annotations; ingress controller patched.
 - [ ] Helm rendered and scanned; hardened defaults in `values.yaml`.
 
@@ -371,6 +376,7 @@ subprocess.run(["convert", os.path.join("/tmp", os.path.basename(key)), "out.png
 - [ ] No SG/NACL `0.0.0.0/0` or `::/0` on admin/DB ports; default SG closed.
 - [ ] RDS/EBS/EFS encrypted; RDS not public; auto minor upgrade.
 - [ ] No IAM `*:*`; `iam:PassRole` scoped to role ARNs with `iam:PassedToService`; no self-modifying IAM permissions (policy versions, attach/put policy, access keys, trust policy edits) on app/CI roles; permission boundaries/SCPs.
+- [ ] CI roles (OIDC): subject pinned to `org/repo:` plus branch, tag or environment; no `*` before the slash; audience checked.
 - [ ] Multi-Region CloudTrail with validation + KMS; Config and flow logs on; KMS rotation on; IMDSv2 required with a deliberate hop limit.
 
 **Azure / GCP**

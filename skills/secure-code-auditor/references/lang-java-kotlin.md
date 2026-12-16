@@ -1,6 +1,6 @@
 # Java / Kotlin (Spring Boot, Spring Security, Jakarta EE, JPA/Hibernate)
 
-Load when the repo has `pom.xml`, `build.gradle(.kts)`, `*.java`, `*.kt`, or Spring/Jakarta configuration.
+Load when the repo has `pom.xml`, `build.gradle(.kts)`, `*.java`, `*.kt`, or Spring/Jakarta configuration, and the code runs on a server. Java or Kotlin only under an Android app: load mobile-apps.md instead.
 
 ## Grep first
 

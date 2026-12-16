@@ -12,7 +12,7 @@ rg -n -e 'findById\(|findByPk\(|findUnique\(|objects\.get\(pk=|get_object_or_404
 # The last pattern is for servers without a framework (`store.runs.get(ctx.params.id)`, `repo.find(args.id)`): a by-id lookup straight from a route or resolver argument.
 # The filter above drops lines that already scope by owner or tenant. A fetch scoped on a later line still shows up: read it before reporting.
 # Identity or tenant taken from the client
-rg -n -i 'req\.(params|query|body)\.(user_?id|owner_?id|tenant_?id|account_?id|org_?id)|x-user-id|x-tenant-id' .
+rg -n -i 'req\.(params|query|body)\.(user_?id|owner_?id|tenant_?id|account_?id|org_?id)|(\b|http_)x[-_]([a-z0-9]+[-_]){0,2}(user|tenant|account|org)([-_]id)?\b' .   # header names with a company or product prefix count too (`x-acme-user`)
 # Mass assignment / whole-entity binding
 rg -n -e 'Object\.(keys|entries)\(req\.body\)' -e 'Object\.assign\(\w+, *req\.body|\.(update|create)\(req\.body|\{\.\.\.req\.body|permit[!]|[$]guarded *= *\[\]|forceFill|@RequestBody +\w+Entity' -e 'Object\.assign\(\s*[\w.\[\]]+\s*,\s*[^{\s)]' .   # last pattern: any Object.assign(target, value); check whether argument 2 is request data (`parseJson(ctx.body)`, `await readBody()`)
 # Auth opt-outs and debug/inventory surface
@@ -33,7 +33,8 @@ rg -n -i -e '\b(iban|bank_?account|account_?number|routing|ssn|tax_?id|card_?num
 rg -n -e 'reqwest::|ureq::|hyper::Client|surf::|ktor\.client|OkHttpClient|\.get\(&?\w*(url|uri|source|target)' -g '*.rs' -g '*.kt' .   # outbound HTTP in Rust/Kotlin (SSRF)
 # API-specific request handling (§2, §5, §9, §15)
 rg -n -i -e 'x-http-method(-override)?|x-method-override|methodOverride|HiddenHttpMethodFilter|http_method_override|UseHttpMethodOverride|["\x27]_method["\x27]' .   # §15 a header or field that changes the HTTP method after the gateway, CSRF or CORS check saw another one
-rg -n -i -e '["\x27/](api/)?v[0-9]+(/|["\x27])' -e '\b(deprecated|legacy|sunset)\b' -g '!*.md' -g '!*lock*' -g '!*test*' -g '!openapi*' -g '!swagger*' .   # §9 every mounted API version: same middleware and fixes as the newest one?
+rg -n --no-heading -i -e '\b(route|get|post|put|patch|delete|all|use|handle\w*|group|mount|register\w*|add_\w+|include_router|path|prefix|url_prefix|\w*Mapping)["\x27]?\s*[(=:]\s*.{0,60}["\x27\x60/]v[0-9]+(/|["\x27\x60])' -e '^\s*namespace\s+:v[0-9]' -g '!*.md' -g '!*lock*' -g '!*test*' -g '!*spec*' -g '!openapi*' -g '!swagger*' . | rg -v -i 'https?://|fetch\(|axios|\b(client|http|requests|session)\.(get|post|put|patch|delete|blob)\b|\.(swift|kt|dart|tsx|jsx|vue|svelte):' | sed -E 's#^(.*[/"])v([0-9]+)(/[^",) ]*)(.*)$#\3  [v\2]  &#' | sort   # §9 versioned route definitions only, sorted by the path WITHOUT the version, so v1 and v2 twins stand next to each other: same checks on both? Clients are filtered out; a Kotlin server (Ktor, Spring) needs `kt` taken out of the filter
+rg -n -i -e '\b(deprecated|legacy|sunset)\b' -g '!*.md' -g '!*lock*' -g '!*test*' -g '!openapi*' -g '!swagger*' .   # §9 old versions still mounted
 rg -n -i -e '\b(ids|batch|bulk)\b\s*[=:\[(]' -e '/(batch|bulk)\b' -e '\b(include|expand|embed|fields|populate)\b.{0,40}(req|request|query|params|args)\b' -g '!*.md' -g '!*test*' .   # §2 bulk ids and include/expand/fields parameters: every id and every expanded relation needs the ownership check
 rg -n -e '\[\$(ne|gt|gte|lt|in|nin|regex|where|or)\]' -e '\.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\s*(req\.(body|query)\s*[,)]|\{[^}]*req\.(body|query|params)\.\w+\s*[,}])' .   # §15 request value used as a database filter without a type check (NoSQL operator injection)
 rg -n -i -e 'bodyParser\.(text|raw|urlencoded|xml)|express\.(text|urlencoded)\(|type:\s*["\x27]\*/\*|get_json\(\s*force|consumes\s*=|@Consumes|\[Consumes\(|\[FromForm\]|application/xml|text/xml|xml2js|xml-bodyparser|AddXmlSerializerFormatters|jackson-dataformat-xml|soapaction|wsdl|WSHandler|WSSecurity|SignedXml' -g '!*.md' -g '!*lock*' .   # §15, §18 content types each endpoint accepts: a JSON endpoint must refuse form, text and XML bodies
@@ -42,17 +43,20 @@ rg -n -i -e 'swagger|openapi|redoc|api-docs|springdoc|UseSwagger|docs_url|openap
 rg -n -i -e 'introspection|playground|graphiql|depth_?limit|max_?(query_?)?depth|max_?complexity|complexity_?limit|costLimit|allowBatchedHttpRequests|csrfPrevention|persisted_?quer|_entities|__resolveReference|resolve_reference|graphqlUpload|scalar\s+Upload' -g '!*.md' -g '!*lock*' .   # §11 which GraphQL limits and switches exist at all? none of them = finding candidates
 rg -n -e 'Subscription\s*[:={]|@Subscription\(|\bsubscribe\s*[:(]|withFilter\(|asyncIterator|asyncIterableIterator|connectionParams|onConnect' -g '!*.md' -g '!*lock*' .   # §11 subscriptions: authorized at connect, at subscribe and per event?
 rg -n -e 'grpc\.NewServer\(|ServerBuilder|ServerInterceptor|UnaryInterceptor|StreamInterceptor|ChainUnaryInterceptor|ChainStreamInterceptor|AddGrpc\(|MapGrpcService|MapGrpcReflectionService|ProtoReflectionService|grpc\.server\(|grpc\.aio\.server\(|add_insecure_port|insecure\.NewCredentials|grpc\.WithInsecure|usePlaintext\(|MaxRecvMsgSize|max_receive_message_length|maxInboundMessageSize|max_decoding_message_size|metadata\.FromIncomingContext|invocation_metadata|runtime\.NewServeMux|google\.api\.http|tonic::transport::Server|channelz' .   # §12 gRPC servers, interceptors, plaintext, size limits, metadata, REST transcoding
+rg -n -e 'request_streaming|response_streaming|IsClientStream|IsServerStream|StreamServerInfo|ServerStreamingServerHandler|stream_stream|unary_stream|stream_unary|max_workers|maximum_concurrent_rpcs|MaxConcurrentStreams' -e '^\s*rpc\s+\w+.*\bstream\b' .   # §12 streaming methods: does each interceptor check them too, and how many open streams does one caller get?
+rg -n -e 'abort\(.*(traceback|str\(e|repr\()' -e 'set_details\(.*(traceback|str\(e|repr\()' -e 'status\.(Errorf?|New)\(codes\.(Internal|Unknown),.*err' .   # §12 internal error text or a stack trace sent to the caller
+rg -n -i -e 'CDATA' -e 'XMLParser\(|XMLPullParser|TreeBuilder|expat|resolve_entities|no_network|load_dtd|DocumentBuilderFactory|SAXParser|XMLInputFactory|XmlReaderSettings|DtdProcessing|libxml|\.fromstring\(' -e 'wsu:|\bTimestamp["\x27]|SignedInfo|DigestValue' -g '!*.md' -g '!*lock*' -g '!*test*' .   # §18 every XML parser in the service (not only the main one), hand-built XML, what the signature covers
 rg -n -i -e 'WebSocketServer\(|websocket\.Upgrader|websocket\.Accept\(|InsecureSkipVerify|OriginPatterns|verifyClient|setAllowedOrigins|setAllowedOriginPatterns|allowed_request_origins|OriginValidator|\.on\(["\x27]message|@SubscribeMessage|@MessageMapping|MapHub<|maxPayload|SetReadLimit|maxHttpBufferSize' -e 'text/event-stream|EventSource\(|SseEmitter|EventSourceResponse|StreamingHttpResponse' .   # §13 WebSocket/SSE: origin check, per-message authorization, size limits
 rg -n -i -e '(wss?|https?)://[^\s"\x27]*[?&](access_?token|token|api_?key|apikey|jwt|auth)=' -e '(query|args|_GET|searchParams|getParameter|Query\(\))(\.get)?\s*[.\[(]\s*["\x27]?(access_?token|token|api_?key|apikey|jwt)\b' .   # §13 and authn-sessions-tokens.md §9: credentials carried in a URL end up in logs
 # Gateway and service-to-service trust (§14), webhooks and signed requests (§16, §17)
-rg -n -i -e 'x-(user|tenant|account|org|role|roles|scopes?|authenticated|internal|consumer|remote-user|forwarded-user|forwarded-client-cert|original-url|rewrite-url)\b' -g '!*.md' .   # §14 identity or routing headers read by the service: who strips the client copy at the edge?
+rg -n -i -e '(\b|http_)x[-_]([a-z0-9]+[-_]){0,2}(user|tenant|account|org|organi[sz]ation|customer|company|branch|site|store|workspace|role|roles|scopes?|permissions?|groups?|admin|authenticated|internal|service|consumer|remote[-_]user|forwarded[-_]user|forwarded[-_]client[-_]cert|original[-_]url|rewrite[-_]url)([-_]id)?\b' -e 'starts_?with\(\s*["\x27]x-' -g '!*.md' .   # §14 identity or routing headers, also with a company prefix (`x-acme-scopes`). List every one the services read and compare with the list the gateway strips: each difference is a finding
 rg -n -i -e 'proxy_pass|merge_slashes|allow_encoded_slashes|AllowEncodedSlashes|path_with_escaped_slashes_action|normalize_path|setAllowUrlEncodedSlash|setAllowSemicolon|setRemoveSemicolonContent|useTrailingSlashMatch|strict_slashes|StrictSlash|RedirectTrailingSlash|caseSensitive|case_sensitive|LowercaseUrls' .   # §14 path handling: does the gateway match the same path the service routes?
 rg -n -i -e 'webhook|x-hub-signature|stripe-signature|x-slack-signature|x-twilio-signature|svix-|constructEvent|x-signature|x-timestamp|x-nonce|idempotency[-_]?key' -g '!*.md' -g '!*lock*' .   # §16 inbound and outbound webhooks; §17 signed requests and idempotency keys
 ```
 
 **Why this file is different:** scanners almost never find these bugs. A missing `WHERE owner_id = ?` looks like normal code, so it cannot be grepped. You have to reason route by route. The greps below only find *candidates*. Every finding needs the per-route trace in the method below.
 
-Labels to attach: A01:2025 (A01:2021, or A10:2021 for SSRF); API1–API10:2023 (each item mapped to sections and playbooks in standards-map.md §2.1); CWE-862/863/639/915/213/285/770/918; ASVS `v5.0.0-` V8 (Authorization), V4 (API), V2 (business logic).
+Labels to attach: A01:2025 (A01:2021, or A10:2021 for SSRF); API1–API10:2023 (each item mapped to sections and playbooks in standards-map.md §2.1); CWE-862/863/639/915/213/285/770/918; ASVS `v5.0.0`: V8 (Authorization), V4 (API), V2 (business logic).
 
 ---
 
@@ -87,7 +91,7 @@ Fill this table **before** judging any single endpoint. One row per operation th
 | `Mutation.updateUser` | n/a | no (shadow) | yes, context builder | none | `policy.canEdit` in service layer | `UpdateUserInput` (4 fields) | per account | |
 
 Rules:
-- **Where the table goes.** In the tables file `security-audit/TABLES_<date>.md` (audit-methodology-and-reporting.md, "Report skeleton"), together with the two agent tables from llm-and-ai-apps.md. The report links to it and states the totals; it does not repeat the rows, and the tables do not count towards the report's size budget.
+- **Where the table goes.** In the tables file `security-audit/TABLES_<date>.md` (audit-methodology-and-reporting.md, "Report skeleton"), together with the two agent tables from llm-and-ai-apps.md and the service contract table (methodology file, "Service contract table"). The report links to it and states the totals; it does not repeat the rows, and the tables do not count towards the report's size budget.
 - **"In spec?"** is `yes`, `no` (a shadow endpoint) or `no spec` when the repo has no OpenAPI or GraphQL schema file. List operations that are in the spec but not in code underneath the table (documentation drift).
 - **An endpoint without a row has not been reviewed.** Say in the report how many operations exist and how many rows you filled. If you stopped early, list what is left.
 - Build the rows from the router and handler code (the "Grep first" block), never from the API docs. Then compare with the OpenAPI/GraphQL schema and any gateway config in the repo: a route in code but not in the spec is a **shadow** endpoint, a route in the spec or gateway but gone from code is **documentation drift**, an old version still mounted is a **zombie** (§9).
@@ -173,6 +177,8 @@ CREATE POLICY tenant_iso ON orders
 Verify that the app role is not a superuser, the table owner (without `FORCE`), or `BYPASSRLS`, and that the setting is transaction-local (with pooled connections a session-level `SET` leaks to the next request). Include the tenant in every cache key and search filter.
 
 **Background jobs and queues.** Put `tenant_id` and the acting `user_id` in the job payload from the *server-side* principal at enqueue time, and in the worker re-load objects with the tenant predicate (or re-run the policy) instead of trusting IDs in the message. Set and clear the tenant context per job (`try/finally`). Workers use the same RLS-enforced role as the web tier, not an owner/admin role. Sign or authenticate messages if producers outside your trust boundary can write to the queue. Write cross-tenant tests, including for jobs.
+
+**Features that span several tenants** (a group of branches, a reseller, a parent company). Such a feature is only intended if the code can **look up the membership**: a table, claim or setting that says which tenants belong together, checked on the server for this caller. A comment, a screen text or an existing test that calls the access intended is not that proof. If the code cannot look it up, report it as missing tenant isolation, name the test that expects it, and put the choice into section 3 of `FIX_PLAN.md` ("needs a decision": add a membership model, recommended, or limit the feature to one tenant).
 
 ## 4. BOPLA: excessive data exposure + mass assignment (API3:2023, CWE-213/915)
 
@@ -393,6 +399,10 @@ Put authorization in the business layer that every resolver calls, not per resol
 - **Plaintext channels.** `insecure` credentials or `usePlaintext()` between services on a shared network: any workload that can reach the port can call and read.
 - **No limits.** No deadline enforced by the server, a raised or unlimited message size, unbounded streams and concurrent calls.
 - **Debug services.** Reflection, channelz and admin services registered in production.
+- **Streams skip the check.** Open each interceptor and ask: what does it do when `request_streaming` or `response_streaming` is true? An early `return handler` is a bypass for every streaming method, also when the unary path is perfect. The same question for each interceptor that maps errors, limits calls or writes the audit log. When the skipped methods return other tenants' sensitive records, the finding is critical (methodology, "Fixed anchors").
+- **Method roles and ownership.** The interceptor says who is calling, not what they may do. Give each `rpc` line a row in the §1a table with its role check and its ownership check; `Cancel…(id)` and `Get…(id)` need both inside the method.
+- **Error paths.** `context.abort(INTERNAL, traceback.format_exc())` or `str(e)` sends file paths, queries and data to the caller. Send a fixed text plus a correlation ID and log the rest.
+- **Open streams use up the server.** Python's synchronous server holds one worker thread for as long as a stream is open. Compare `max_workers` with the number of streams one caller may open: 10 workers and no limit per caller means 10 open streams stop the service. Fix: a limit per caller, a maximum stream age, or the asyncio server.
 
 **Indicators.** `reflection.Register(` / `ProtoReflectionService` / `AddGrpcReflection` not gated on env. `grpc.Insecure()`/`insecure.NewCredentials()` on non-loopback. `UnaryInterceptor` without a matching `StreamInterceptor`. No per-method authz map. `metadata.FromIncomingContext` / `invocation_metadata()` / `Metadata.Key` used for identity. `MaxRecvMsgSize`, `max_receive_message_length` or `maxInboundMessageSize` set very high or to "unlimited". A public allowlist of methods matched by prefix or regex instead of the exact `/package.Service/Method` string. Health-check or public methods skipped by `if strings.Contains(info.FullMethod, …)`.
 ```
@@ -431,6 +441,8 @@ A gateway, load balancer or mesh in front of the services does not appear in the
 5. **Gateway configuration gaps.** A method or route with no authorizer; a default or stage URL that bypasses the custom domain and its WAF; a `dev` stage wired to production (fix-playbooks-platform.md §20).
 6. **Token not re-checked.** The gateway verifies the signature and the service uses the claims without checking the audience, so a token minted for service A works on service B. Or the gateway forwards tokens unverified on routes marked "public".
 7. **Request smuggling** past the gateway's checks (web-frontend-and-middleware.md §11), and plain HTTP between gateway and services on a shared network.
+
+**Header comparison (do this every time).** List every identity header the upstream services read, with any prefix (`X-Acme-User`, `X-Acme-Scopes`), and compare the list with the one the gateway strips. Each header that is read but not stripped is a finding. Check also that the gateway strips when it has *no* value of its own to set: "overwrite if the token has scopes" lets the client's copy through when it has none. With two or more services, record the result in the service contract table (methodology file).
 
 **Indicators.** A service with no auth middleware and a comment such as "auth handled upstream". Handlers that read identity from headers (grep in "Grep first"). Kubernetes `Service` of type `LoadBalancer`/`NodePort` or an Ingress for a service meant to be internal; no NetworkPolicy. Gateway rules written as path prefixes or regexes. Settings that change how paths are read: nginx `proxy_pass` with or without a URI part, `merge_slashes off`, Envoy `normalize_path` / `merge_slashes` / `path_with_escaped_slashes_action`, Apache `AllowEncodedSlashes`, Spring `setAllowSemicolon(true)` or `setRemoveSemicolonContent(false)`, trailing-slash and case options in the router.
 
@@ -511,6 +523,13 @@ rg -n -i -e 'idempotency[-_]?key' -e 'createHmac|hmac\.new\(|Hmac(SHA|Sha)(1|256
 - **SOAPAction spoofing:** the gateway or filter authorizes by the `SOAPAction` HTTP header while the service dispatches on the first element of the body. The header says `getStatus`, the body says `deleteUser`.
 - **WS-Security signature wrapping:** the signature is valid for the element it references by ID, but the application reads a different element that the attacker added (the same flaw exists in SAML). Use a maintained WS-Security stack with strict settings, process only the element the signature check returned, reject duplicate IDs, validate against the schema, require the signature to cover Body and Timestamp, and keep a replay cache for timestamps and nonces.
 - **Plaintext `UsernameToken`** without TLS; **WS-Addressing** `ReplyTo`/`FaultTo` pointing the server at an internal URL (SSRF, §8); XPath built from input; external `schemaLocation` or XInclude fetched by the parser.
+
+**Check these four things in every service that receives or builds signed XML:**
+1. **The verified element is the processed element.** The code goes on with the same object that the signature check returned. A second lookup by name or path (`find("Body")`) after the check can return another element that the attacker added: that is signature wrapping.
+2. **The timestamp is signed and used once.** `Timestamp` is inside a signed reference (an expiry the attacker can edit protects nothing), and used signatures or message IDs are remembered until they expire.
+3. **Every parser is strict, and the check comes first.** Look at all parsers in the service, not only the main one: imports, catalogues and price lists often have a second, more tolerant parser. Each refuses DTDs and external entities, and the signature or sender is verified before the content is interpreted. Reading local files this way without login is critical when it reaches secrets.
+4. **Hand-built XML escapes its text.** In CDATA sections the text `]]>` ends the section, and what follows becomes markup. Escape the text normally, or split every `]]>` into `]]]]><![CDATA[>`. Better: build the document with the XML library.
+
 SOAP guidance here is brief; verify framework specifics before giving exact settings.
 
 ## 19. LLM and agent endpoints as APIs
@@ -543,7 +562,7 @@ An endpoint that calls a model is the most expensive route in the table, and one
 - [ ] Old API versions, staging hosts and debug endpoints inventoried and closed or protected
 - [ ] Third-party responses schema-validated; TLS verification on; webhook signatures verified with constant-time compare + timestamp
 - [ ] GraphQL: depth/cost/amount limits, batching limits (off for auth), introspection/GraphiQL/suggestions off in prod, authz in the business layer incl. `node`/`nodes`, sensitive fields and nested edges; per-request DataLoaders
-- [ ] gRPC: unary + stream interceptors deny by default, reflection off in prod, mTLS, size limits and deadlines
+- [ ] gRPC: unary + stream interceptors deny by default (each interceptor opened and its streaming branch read), no error text from exceptions, open streams per caller limited, reflection off in prod, mTLS, size limits and deadlines
 - [ ] WebSockets: exact Origin check, authenticated handshake, per-message and per-subscription authorization, size and rate limits
 - [ ] REST shapes checked for every resource: nested IDs, bulk/batch, include/expand/fields/sort/filter, second lookup paths; every verb incl. HEAD and unlisted methods; method-override headers off or POST-only
 - [ ] Rate limits survive a spoofed `X-Forwarded-For`, path variants, aliases/batches/arrays, many instances and a limiter-store outage; server, request and DB time limits set
@@ -555,6 +574,8 @@ An endpoint that calls a model is the most expensive route in the table, and one
 - [ ] WebSocket/SSE extras: no long-lived token in the URL, sessions re-checked on long connections, per-user connection caps
 - [ ] Webhooks in: raw-body signature, constant-time compare, timestamp, event-ID de-duplication, fail closed when the secret is missing, secret bound to tenant. Webhooks out: SSRF guard at delivery time, no redirects, response not shown raw, per-endpoint secret shown once, bounded retries
 - [ ] Idempotency keys bound to caller and request hash under a unique constraint; signed requests cover method, path, query, body hash and timestamp, with a replay window
-- [ ] SOAP/XML: XXE off, WSDL operations in the inventory, dispatch and authorization use the same operation name, signature wrapping tested
+- [ ] SOAP/XML: XXE off in every parser, timestamp signed and replay refused, hand-built XML escaped, WSDL operations in the inventory, dispatch and authorization use the same operation name, signature wrapping tested
 - [ ] LLM endpoints: token/spend budgets per user and tenant, pass-through parameters allowlisted, every tool call authorized as an API call
+- [ ] Two or more services: service contract table filled (methodology file); identity headers read by services compared with those the gateway strips
+- [ ] Multi-tenant features (groups, branches) backed by a membership lookup in code, or reported
 - [ ] Two-user / two-tenant regression tests written for each fixed finding

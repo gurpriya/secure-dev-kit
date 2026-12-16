@@ -31,7 +31,7 @@ rg -n -i -e 'VerifyClientCertIfGiven|RequestClientCert|ClientAuth\w*\s*[:=]|ssl_
 rg -n -i -e 'cookies?\W{1,8}\w*(access_?token|jwt|bearer)' -e '(access_?token|jwt)\w*\W{1,4}(req|request)\.cookies' .   # §9c a token read from a cookie is cookie authentication: CSRF rules apply
 ```
 
-Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/613/640; ASVS `v5.0.0-` V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
+Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/613/640; ASVS `v5.0.0`: V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
 
 ---
 
