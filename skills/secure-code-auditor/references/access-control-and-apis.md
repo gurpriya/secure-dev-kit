@@ -52,6 +52,8 @@ rg -n -i -e '(wss?|https?)://[^\s"\x27]*[?&](access_?token|token|api_?key|apikey
 rg -n -i -e '(\b|http_)x[-_]([a-z0-9]+[-_]){0,2}(user|tenant|account|org|organi[sz]ation|customer|company|branch|site|store|workspace|role|roles|scopes?|permissions?|groups?|admin|authenticated|internal|service|consumer|remote[-_]user|forwarded[-_]user|forwarded[-_]client[-_]cert|original[-_]url|rewrite[-_]url)([-_]id)?\b' -e 'starts_?with\(\s*["\x27]x-' -g '!*.md' .   # §14 identity or routing headers, also with a company prefix (`x-acme-scopes`). List every one the services read and compare with the list the gateway strips: each difference is a finding
 rg -n -i -e 'proxy_pass|merge_slashes|allow_encoded_slashes|AllowEncodedSlashes|path_with_escaped_slashes_action|normalize_path|setAllowUrlEncodedSlash|setAllowSemicolon|setRemoveSemicolonContent|useTrailingSlashMatch|strict_slashes|StrictSlash|RedirectTrailingSlash|caseSensitive|case_sensitive|LowercaseUrls' .   # §14 path handling: does the gateway match the same path the service routes?
 rg -n -i -e 'webhook|x-hub-signature|stripe-signature|x-slack-signature|x-twilio-signature|svix-|constructEvent|x-signature|x-timestamp|x-nonce|idempotency[-_]?key' -g '!*.md' -g '!*lock*' .   # §16 inbound and outbound webhooks; §17 signed requests and idempotency keys
+rg -n -i -e '\.xpath\(|\.at_xpath\(|XPathFactory|XPathExpression|xpath\.(compile|evaluate|select\w*|parse)\(|SelectNodes\(|SelectSingleNode\(|XPathSelectElements?\(|document\.evaluate\(|DOMXPath|xpathEval|xmlquery\.|htmlquery\.' -g '!*.md' -g '!*lock*' .   # §20 XPath: value joined into the expression, or passed as a variable?
+rg -n -i -e '\b(hold|reserve|reservation|release|quote|offer|voucher)\w*(_?(until|expires?(_?at)?|valid\w*|ttl|minutes))\b' -e '\b(create|place|add|extend|renew|release)_?(hold|reservation|booking)\w*\s*\(' -e '(body|input|params|data|payload)\W{1,3}\w*(timestamp|client_?time|booked_?at|created_?at|expires?_?at)\b' -g '!*.md' -g '!*test*' .   # §21 holds and offers: end time set by the server, checked at the last step, limited per account?
 ```
 
 **Why this file is different:** scanners almost never find these bugs. A missing `WHERE owner_id = ?` looks like normal code, so it cannot be grepped. You have to reason route by route. The greps below only find *candidates*. Every finding needs the per-route trace in the method below.
@@ -597,6 +599,26 @@ An endpoint that calls a model is the most expensive route in the table, and one
 - **Provider key in the client.** A model-provider API key in a browser bundle or mobile app: move the call behind your own endpoint.
 - **Streaming responses** follow §13 (SSE limits and re-authorization).
 
+## 20. XPath injection (CWE-643)
+
+**Exploit.** XPath is a search language for XML documents, as SQL is for tables. `"//user[name='" + name + "' and pass='" + pass + "']"` with the name `' or '1'='1` finds the first user and logs the attacker in. There are no rights inside a document: whoever can change the search can read all of it, one character at a time if necessary. The same happens with XQuery.
+
+**Indicators.** The XPath line in "Grep first", with text joined into the expression.
+
+**Fix.** Pass the value as a **variable**: Python lxml `tree.xpath("//user[name=$n]", n=name)`; Java `XPath.setXPathVariableResolver(...)`; .NET a custom `XsltContext`, or LINQ to XML with a comparison in code; Ruby Nokogiri `doc.xpath("//user[name=$n]", nil, n: name)`; Node `xpath.parse(expr).select({ node, variables })`. PHP's `DOMXPath` has no variables: allow only values that match a strict format (`/^[A-Za-z0-9_-]{1,64}$/`), or fetch the elements and compare in code. Never keep logins in XML files. **Test:** a name with `'`, `"` and `' or '1'='1` → no match and no error. Playbook: fix-playbooks-code.md §78.
+
+## 21. Time, holds and reaction to misuse (CWE-841, CWE-837, CWE-799, CWE-778)
+
+Three checks of working features that no scanner makes. Detail on flows: §7; races: web-frontend-and-middleware.md §14.
+
+**Time.** A price, quote, exchange rate or discount is shown, and the user pays hours later at the old value. An offer is extended with the **client's** clock or time zone. A cancelled order still earns points because the points are booked first. A step can be left open for ever. **Check:** does each stored offer have an expiry set by the server, and is it compared **again at the last step**? Is everything reversed when an order is cancelled? A clear difference in answer time also tells something ("this code exists", authn-sessions-tokens.md §4).
+
+**Holds (denial of inventory).** Seats, appointments or stock are reserved before payment, and the reservation costs nothing. With few requests one person blocks everything: adds all seats to the basket, lets the hold run out and starts again. **Check:** who may hold (anonymous?), how many at once per account, device and payment method **across all baskets**, for how long, does renewing extend it for ever, and does stock come back after expiry, cancellation, refused payment **and a crash**? **Fix:** a short hold with an end time written by the server, a limit per account counted in the same transaction, no extension by repeating, a waiting time or deposit for scarce goods, and the availability query ignores expired holds, so that it does not depend on a clean-up job. **Test:** the N+1th hold → refused; after the end time another account can book; hold, cancel, hold again does not go around the limit.
+
+**Reaction to misuse.** A person who tries other people's IDs, skips steps and sends broken values for an hour should be noticed. **Check:** are refused access, refused steps, invalid signatures and limit hits logged with the account (web-frontend-and-middleware.md §16), does somebody get an alarm at a threshold, and does the app react (slow down, ask for the login again, lock the function)? Missing alarms are a finding of their own (fix-playbooks-platform.md §23). **Test:** on a local copy, cause the events of one test account up to the threshold and assert that an alarm record exists.
+
+**Indicators.** The holds line in "Grep first". Playbook: fix-playbooks-code.md §54 (flows), §32 (atomic limits).
+
 ---
 
 ## Checklist
@@ -634,3 +656,5 @@ An endpoint that calls a model is the most expensive route in the table, and one
 - [ ] Two or more services: service contract table filled (methodology file); identity headers read by services compared with those the gateway strips
 - [ ] Multi-tenant features (groups, branches) backed by a membership lookup in code, or reported
 - [ ] Two-user / two-tenant regression tests written for each fixed finding
+- [ ] XPath and XQuery values passed as variables, never joined into the expression
+- [ ] Offers and holds end by the server's clock, are checked again at the last step, are limited per account across baskets and return to stock in every case; repeated refusals raise an alarm

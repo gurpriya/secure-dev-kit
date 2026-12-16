@@ -225,7 +225,7 @@ def builtin_structural(doc: object) -> list[str]:
         if "confidence" in f and f["confidence"] not in CONFIDENCES:
             errs.append(f"{where}: unknown confidence {f['confidence']!r}")
         for k in ("fingerprint", "category", "status_reason", "action_owner", "ticket",
-                  "planned_test", "group", "due", "next_review", "first_seen", "last_seen"):
+                  "planned_test", "remediation", "group", "due", "next_review", "first_seen", "last_seen"):
             if k in f and not _is_str(f[k]):
                 errs.append(f"{where}: {k} must be a string")
         for k in ("cwe", "asvs", "compliance", "compensating_controls"):

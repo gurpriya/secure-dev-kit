@@ -178,6 +178,7 @@ Fields of `fix` and the owner field:
 | `fix.check` | One command, runnable verbatim, that exits 0 when the weakness is gone: the command for the regression test, or `! rg -q '…' <path>` (format rules above) | Optional; record it at fix time for `verify` and nightly |
 | `fix.pr` | Pull request URL | When there is one |
 | `action_owner` | `"user"` when a person must act outside code (rotate, change a setting, approve); leave it out when the next step is code | Any status that waits on a person |
+| `remediation` | The recommended fix in one or two sentences: what to change and where ("look the invoice up by id **and** tenant in `invoices.get`"). It says what *should* be done; `fix.summary` says what *was* done | Write it for every finding; `check_report.py` lists findings without it |
 | `planned_test` | One line: the test that will prove the fix ("viewer of project A requests a run of project B → 404"), same as the Proof column of `FIX_PLAN.md` | Optional; write it for every `open` finding so `fix`, `verify` and nightly runs find it without the plan file. Once the test exists, `fix.test` takes over |
 | `group` | Short name of the root-cause group the report writes up once (`tools-without-tenant-check`) | Optional; the same value on every member of the group |
 

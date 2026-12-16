@@ -45,6 +45,7 @@ rg -n -t py -e '\b(next|target|dest|destination|return_?to|redirect_?(to|url)?|g
   -e 'redirect\(\s*\w+\s*[,)]' -e '["\x27]Location["\x27]\s*[,:]' \
   -e '\.get\(\s*["\x27]\w*(SECRET|KEY|TOKEN|PASSWORD|PASSWD)\w*["\x27]\s*,\s*["\x27][^"\x27]+' .
 rg -n -t py -e 'DEBUG\s*=.*(get|getenv|env)\([^)]*,\s*["\x27]?(1|[Tt]rue|on|yes)' -e 'SECRET_KEY\s*=.*(get|getenv|env)\([^)]*,\s*["\x27]' -e 'get_host\(\)|build_absolute_uri\(|HTTP_HOST|X_FORWARDED_HOST' .   # unsafe defaults; Host-header-built links (reset emails)
+rg -n -t py -e '\b\w*(template|tmpl|fmt|format_?str|pattern|message|msg|text|subject|body)\w*\.format(_map)?\(' -e '(request|params|args|form|data|payload)[^\n]{0,40}\.format(_map)?\(' .   # format string from a variable: can a user write the text BEFORE .format? (CWE-134)
 ```
 
 ## Sink table
@@ -76,6 +77,7 @@ rg -n -t py -e 'DEBUG\s*=.*(get|getenv|env)\([^)]*,\s*["\x27]?(1|[Tt]rue|on|yes)
 | `@csrf_exempt`, cookie-auth FastAPI without CSRF | CSRF (CWE-352) | Cross-site form posts state change | Keep `CsrfViewMiddleware`; FastAPI: SameSite + Origin/Fetch-Metadata check or token |
 | `DEBUG=True`, `app.run(debug=True)` | Info leak / RCE (CWE-489/215) | Werkzeug debugger console = Python shell (PIN can be derived) | `DEBUG=False`; never expose Werkzeug debugger |
 | `random` for tokens | Weak PRNG (CWE-338) | Mersenne Twister state recoverable from 624 outputs; predict reset tokens | `secrets.token_urlsafe(32)` |
+| `user_text.format(obj=x)`, `user_text % data`, `logging` or translation templates edited by users | Format string (CWE-134) | `{obj.__class__.__init__.__globals__}` prints settings and keys; `{:>999999999}` fills the memory | The format text comes from the code; user text is only a value. Templates for users: `string.Template.safe_substitute` with a fixed set of plain strings |
 
 ## Key classes: vulnerable vs fixed
 

@@ -99,6 +99,11 @@ Conventions: **Effort** (same scale in every file of this skill): **S** = an hou
 | 73 | XML built from text (XML injection) | 91 | §73 | S | No |
 | 74 | `postMessage`: no origin or sender check, address taken from the message, secrets sent to `*` | 346, 940 | §74 | S | No |
 | 75 | Fixes that span services: key per caller, deploy order, accept-old-and-new period, rotation | 306, 287, 636 | §75 | M–L | Yes: create the keys, deploy in order |
+| 76 | Line breaks in headers, mail and event streams (CRLF, mail header injection) | 93, 113, 88 | §76 | S | No |
+| 77 | SAML login: unsigned, wrapped, replayed or foreign assertions | 347, 294, 287 | §77 | M | Yes: identity-provider settings |
+| 78 | XPath and XQuery injection | 643 | §78 | S | Only if passwords were kept in the XML: change them |
+| 79 | Browser side: reverse tabnabbing, JSONP, cross-site leaks, client-side path traversal | 1022, 200, 203, 22 | §79 | S–M | No |
+| 80 | Session fields shared between flows (session puzzling) | 841, 287 | §80 | S–M | No |
 
 Effort is for the usual case; each section's last bullet gives the range and what can break. "Needs a human?" names what only a person can do (production data, consoles, decisions); "No" means the fix is code and its test. Where the cell starts with "If" or "Only if", put the step in `FIX_PLAN.md` as a follow-up tied to the "Was it exploited?" check.
 
@@ -919,6 +924,63 @@ Added after §71; the numbers continue so that older reports keep pointing at th
 - **Was it exploited?**: calls to the receiver from addresses that are not your services, before the change; after it, refused calls by caller name.
 - **Prove it**: on the receiver: no key, a wrong key, an empty key, another service's key → refused; the old way → refused once the switch is made; start without keys → fails. On each sender: the request carries its own key (capture it with a stub). One test that puts real sender and receiver code together, because two suites with two different header names both pass. Rotation: current and next key both work; after removal the old one fails. Change shared test helpers of all services in the same batch, and list every finding the change closes.
 - **Effort / risk of breakage**: M for two services, L for many. Breaks: callers nobody listed, jobs and health checks, environments without the new setting.
+
+---
+
+## Web checks added from the penetration-test checklist
+
+Added after §75; the numbers continue. The list of tests is in web-pentest-checklist.md.
+
+### 76. Line breaks in headers, mail and event streams: CRLF injection (CWE-93, CWE-113, CWE-88)
+- **In plain words**: headers and mails are lines of text. If a visitor can put a line break into a subject, an address or a file name, they can add lines of their own: extra recipients, a cookie, a whole second message.
+- **Root-cause fix**: let a library build the message from separate values and never join header lines yourself. One shared check refuses `\r`, `\n` and `\0` in every value that goes into a header, a mail field or an event name (400, not silent removal). Mail: the sender is fixed, the visitor's address goes into `Reply-To` and must be exactly one address, recipients never come from the request. File names: the framework's download helper, or `filename*=UTF-8''` with percent-encoding. Event streams: `data:` carries JSON. PHP: no user text in the fifth argument of `mail()`. Snippets: web-frontend-and-middleware.md §20.
+- **Fixes that look right but aren't**: removing `\n` but not `\r` · checking before URL-decoding · checking the subject but not the name or the address · HTML escaping (another format) · allowing commas in the address field, which adds recipients without a line break · relying on the web server to refuse it when a proxy or an old runtime sits in front.
+- **Roll out without breaking production**: names with accents and quotes must still work in mails and downloads: test with real samples. Forms that have several recipients on purpose get a list field with a limit.
+- **Not done until**: every place that sends mail or sets a header from data uses the helper; the mail provider's sending limit is set; caches that may hold a split answer are purged.
+- **Was it exploited?**: `%0d%0a`, `\r\n` or `Bcc:` in form fields and parameters; mail logs with more recipients than forms sent, bounces for unknown addresses, your domain on a block list.
+- **Prove it**: negative: subject, name, address and file name with `\r\nBcc: x@example.com` and with `%0d%0aSet-Cookie: a=b` → 400, or one recipient and no new header (assert on the message object or a local mail catcher); `a@x.example,b@x.example` → refused; event text with two line breaks arrives as one event. Positive: a name with accents and a file name with spaces and quotes arrive unchanged.
+- **Effort / risk of breakage**: S. Breaks: multi-line subjects, several addresses in one field.
+
+### 77. SAML login: unsigned, wrapped, replayed or foreign assertions (CWE-347, CWE-294, CWE-287)
+- **In plain words**: the company login sends a signed note that says who the user is. If the app does not check that the note is signed, fresh, meant for this app and for this login, anyone with an old or foreign note, or with a text editor, can log in as someone else.
+- **Ask first**: which identity providers are connected, does each one sign the assertion (not only the outer response), do you need logins that start at the provider's portal, and may one provider serve several customers? No answer: require a signed assertion, refuse logins that your app did not start, bind each provider to one customer.
+- **Root-cause fix**: a maintained SAML library, current version, strict mode. Then set and test: signed assertion required; algorithm and certificate from your configuration for **this** provider; `Issuer`, `Audience`, `Recipient`, `Destination` and times checked; `InResponseTo` equal to the request stored in this session, used once; assertion ID stored until it expires; identity = (provider, NameID), never the mail address alone; the provider may name only accounts of its customer; `RelayState` through the redirect check (§11); new session ID (§21). XML rules: §6, §72. Detail: authn-sessions-tokens.md §10.
+- **Fixes that look right but aren't**: "the signature is valid" without requiring that there is one · accepting a signature on the response while reading an assertion outside it · taking the certificate from the message · checking the time but not the audience · a replay store in the memory of one instance · reading the XML a second time with another parser after the check.
+- **Roll out without breaking production**: run the strict check beside the old one in log-only mode for a few days and list providers that fail; give each customer's administrator the exact setting to change. If unsigned assertions are accepted today, enforce at once and keep another way in for administrators.
+- **Not done until**: every provider works in strict mode; sessions created through the weak check are ended; unused provider configurations are removed.
+- **Was it exploited?**: logins without a matching request; one assertion ID used twice; an issuer that does not fit the account's customer; new administrators shortly after an SSO login. Any of these: stop.
+- **Prove it**: from a genuine response of a test provider. Negative: signature removed, name changed, audience of another app, expired, sent twice, `InResponseTo` unknown, assertion moved and a forged one added, provider of customer A naming a user of customer B → no session. Positive: the normal login works, also with a clock that is two minutes off.
+- **Effort / risk of breakage**: M. Breaks: providers that sign only the response, logins from the provider's portal, clocks that are wrong.
+
+### 78. XPath and XQuery injection (CWE-643)
+- **In plain words**: the app searches an XML document with a question it glues together from user text. An attacker changes the question and logs in without a password or reads the whole document.
+- **Root-cause fix**: fixed expression, values as **variables** (lxml `xpath(expr, n=name)`, Java `XPathVariableResolver`, Nokogiri's variables argument, Node `xpath` with `variables`, .NET `XsltContext` or LINQ to XML). Where the library has no variables (PHP `DOMXPath`): a strict format for the value, or select the elements and compare in code. Element names come from your own list. Snippets: access-control-and-apis.md §20.
+- **Fixes that look right but aren't**: doubling quotes as in SQL (XPath 1.0 has no escape character) · removing `'` but not `"` · HTML or XML escaping of the value · limiting the length · hiding the error message (the content can still be read with yes/no questions).
+- **Roll out without breaking production**: names with an apostrophe (O'Brien) probably failed before and work now; test them.
+- **Not done until**: no expression is built from text any more; credentials kept in XML files are moved to a user table with proper hashing (§19) and changed if they were reachable.
+- **Was it exploited?**: parameters with `' or '`, `count(`, `string-length(`, `substring(` or `//*`; many almost identical requests from one caller; XPath errors in the log.
+- **Prove it**: negative: `' or '1'='1`, `" or "1"="1` and `x' or name()='user` → no match, no error text. Positive: `O'Brien` is found.
+- **Effort / risk of breakage**: S. Breaks: features that let users write their own expressions.
+
+### 79. What other sites can reach or observe in the browser: new-tab handle, JSONP, cross-site leaks, API paths from the address bar (CWE-1022, CWE-200, CWE-203, CWE-22)
+- **In plain words**: another website cannot read your pages, but it can open them, load your scripts, measure how they behave, or send your user a link that makes your own page call the wrong address. Each of these is small alone and useful in a chain.
+- **Root-cause fix**: (1) **new tabs**: one link component with `rel="noopener noreferrer"`; `window.open(..., "noopener")`. (2) **scripts with personal data**: remove JSONP, serve JSON with `nosniff`. (3) **leaks**: session cookie `SameSite=Lax` or `Strict`; one server rule that refuses `Sec-Fetch-Site: cross-site` on everything behind the login except normal page navigation; `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` and `frame-ancestors` from one place. (4) **API paths**: one client function that takes pattern and values, checks the format, refuses `.` and `..`, then encodes. Detection and detail: web-frontend-and-middleware.md §19, §23, §24.
+- **Fixes that look right but aren't**: `noreferrer` on links but a bare `window.open` next to it · CORS settings against JSONP (scripts are loaded without CORS) · a check of the `Referer` that accepts an empty one · `encodeURIComponent` alone (leaves `..`) · CSRF tokens against client-side path traversal (your own page adds them).
+- **Roll out without breaking production**: log what the cross-site rule would refuse for a few days: partner embeds, mail links, payment returns and SSO are legitimate. `Cross-Origin-Opener-Policy: same-origin` breaks sign-in pop-ups; use `same-origin-allow-popups` there.
+- **Not done until**: consumers of JSONP are moved to CORS with an exact list; no state change remains on GET.
+- **Was it exploited?**: mostly invisible. Look for requests with a `callback` parameter from unknown sites, and for API calls containing `../` in the decoded path.
+- **Prove it**: negative: a user link has `noopener`; `?callback=x` returns plain JSON; a personal address with `Sec-Fetch-Site: cross-site` and `Sec-Fetch-Mode: no-cors` → 403; the client with `../users/me` or `..` sends nothing. Positive: a link from a mail still opens the logged-in page; SSO and payment return work.
+- **Effort / risk of breakage**: S, M with the cross-site rule. Breaks: embeds, pop-up logins, old JSONP users.
+
+### 80. Session fields shared between flows: session puzzling (CWE-841, CWE-287)
+- **In plain words**: the app keeps notes about a visitor in the session. If "forgot password" writes the same note that "logged in" reads, starting a reset for someone else is enough to become them.
+- **Root-cause fix**: one login function is the only code that writes the login fields, and it starts a new session (§21). The access check reads a complete record (`{userId, loginAt, mfaDone}`) and not "some field is set". Each flow stores its state under its own name with an expiry and deletes it at the end or on leaving the flow. Detail: authn-sessions-tokens.md §11.
+- **Fixes that look right but aren't**: renaming the field in one flow only · deleting it on the last page of the flow (the attacker never goes there) · checking in the front end which flow is active · a new session ID while the old content is copied over unseen.
+- **Roll out without breaking production**: old sessions lack the new record: treat them as logged out, or read both forms for one session lifetime.
+- **Not done until**: the table "field → written by → trusted by" has no field that is written before login and trusted after it; sessions from before the fix are ended.
+- **Was it exploited?**: access to protected addresses by a session without a login event, especially shortly after a reset or sign-up was started for that account.
+- **Prove it**: negative: start reset, sign-up, MFA and e-mail change for B without finishing, then call protected addresses in the same session → 401; finish flow 1 with the state of flow 2 → refused. Positive: each flow works, also in two tabs.
+- **Effort / risk of breakage**: S–M. Breaks: one forced logout, flows that relied on each other's fields.
 
 ---
 

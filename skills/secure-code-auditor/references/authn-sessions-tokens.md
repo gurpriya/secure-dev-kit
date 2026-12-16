@@ -29,6 +29,10 @@ rg -n -i -e 'scopes?\W{1,6}(includes|contains|indexOf|startsWith|match)\b' -e 'h
 rg -n -i -e '(api_?key|apikey|x-api-key|access_?key)\w*["\x27\])]*\s*(===?|!==?)\s' -e '(NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_\w*(SECRET|TOKEN|PRIVATE|PASSWORD)' .   # §9 key compared with == (store a hash, compare in constant time); secrets in env names that ship to the browser
 rg -n -i -e 'VerifyClientCertIfGiven|RequestClientCert|ClientAuth\w*\s*[:=]|ssl_verify_client|client-auth|requestCert|x-forwarded-client-cert|x-ssl-client|x-client-(cert|dn|verify)|ssl_client_(s_dn|verify)' .   # §9a mTLS: is the client certificate required and the caller identity checked, or is a header trusted?
 rg -n -i -e 'cookies?\W{1,8}\w*(access_?token|jwt|bearer)' -e '(access_?token|jwt)\w*\W{1,4}(req|request)\.cookies' .   # §9c a token read from a cookie is cookie authentication: CSRF rules apply
+rg -n -i -e 'SAMLResponse|RelayState|passport-saml|node-saml|samlify|saml2-js|python3?-saml|pysaml2|ruby-saml|omniauth-saml|Sustainsys|ITfoxtec|opensaml|spring-security-saml|crewjam/saml' -e '(want\w*Signed|validateInResponseTo|skip_(conditions|audience|recipient_check|subject_confirmation)|allow_?unsolicited)\b' -g '!*lock*' .   # §10 SAML: signature required? audience, recipient, request ID and replay checked?
+rg -n -i -e '\bsession(\.|\[\s*["\x27:]|\.(set|put|setAttribute)\(\s*["\x27])\w*(user|uid|email|reset|verif|step|pending|otp|mfa|role|admin)\w*["\x27]?\]?\s*(=[^=]|,)' -e 'remember_?(me|token|user|cookie)|persistent_?login' -g '!*.md' -g '!*test*' .   # §11 session fields: which flow writes each, who trusts it? "remember me" tokens
+rg -n -i -e '\b(invite|invitation|provision|deprovision|deactivate|suspend|disable)_?\w*\s*\(' -e '\b(is_?active|disabled_?at|suspended_?at|deleted_?at|is_?disabled)\b' -e 'endsWith\(\s*["\x27`]@|split\(\s*["\x27]@["\x27]\s*\)' -g '!*.md' -g '!*test*' .   # §12 who may create whom; is "active" checked on every request? access by mail domain
+rg -n -e 'verify(Registration|Authentication)(Response)?\(|expected(Origin|RPID|Challenge)|expected_(origin|rp_id|challenge)|[rR]equire_?[uU]ser_?[vV]erification|userVerification' -e 'acr_values|\bmax_age=|auth_time|\bamr\b' -g '!*.md' -g '!*lock*' .   # §13 passkey checks on the server; requested MFA or fresh login verified in the ID token?
 ```
 
 Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/613/640; ASVS `v5.0.0`: V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
@@ -295,6 +299,51 @@ An API that accepts both a session cookie and a bearer token has two front doors
 - **Logout and password change** end the session but not the tokens and API keys issued from it.
 **Fix.** One authentication function that returns one principal object and records how the caller authenticated. Each route group declares which credential types it accepts. CSRF checks run whenever the principal came from a cookie. Revocation covers every credential type.
 
+## 10. SAML single sign-on (CWE-347, CWE-294, CWE-287)
+
+**How it works.** The company login (identity provider, IdP) sends the browser back to your app with a signed XML document, the *assertion*: "this is anna@corp.example". Your app (service provider, SP) must prove that the document is genuine, fresh and meant for you.
+
+**Exploits.**
+- **Signature not required:** the code checks a signature when there is one and accepts a document without any.
+- **Signature wrapping:** the signed element is moved aside and a forged assertion is read instead (access-control-and-apis.md §18).
+- **Wrong recipient:** a genuine assertion for another app of the same company is accepted because `Audience`, `Recipient` and `Destination` are not compared.
+- **Replay and unasked logins:** the same document works twice, or a login that nobody started is accepted (`InResponseTo` not compared with a stored request), which logs a victim into the attacker's account.
+- **Parser tricks:** a comment inside the name (`admin@corp.example<!-- -->.evil.example`) is read differently by two parsers; DTDs lead to XXE.
+- **Wrong company:** with several customers, customer A's IdP confirms an address that belongs to customer B.
+- **`RelayState`** used as a redirect target without a check (open redirect).
+
+**Indicators.** The SAML line in "Grep first". Read the library settings: are signed assertions required, is the audience set, is the request ID compared? Any option that skips a check (`strict: false`, `audience: false`, `skip_conditions`, `skip_audience`, `validateInResponseTo` set to never; names differ per library and version, verify) is a candidate. Hand-written XML checks are a finding by themselves.
+
+**Fix.** A maintained SAML library in strict mode: signed assertion **required**, the algorithm and the IdP certificate from your configuration and never from the message; `Issuer`, `Audience`, `Recipient`, `Destination`, `NotBefore` and `NotOnOrAfter` checked with a few minutes of tolerance; `InResponseTo` equal to a request stored in this browser's session and used once; assertion ID remembered until it expires. Each customer has its own IdP configuration, and an IdP may only name accounts of its own customer. `RelayState` goes through the redirect check. New session ID after login (§8). **Test:** start from a genuine response made by a test IdP: without a signature, with a changed name, for another audience, expired, sent twice, and from customer A's IdP for customer B's user → no session each time. Playbook: fix-playbooks-code.md §77.
+
+## 11. Session content: puzzling, parallel sessions, "remember me" (CWE-841, CWE-613, CWE-522)
+
+**Session puzzling (variable overloading).** Two flows use the same session field with different meanings. Example: "forgot password" stores `session.user = <typed address>` to remember who asked; the account page treats `session.user` as "logged in". The tester starts a reset for the victim and then simply opens the account page. The same happens with `session.verified`, `session.step` or `session.role`. **How to check:** use the session line in "Grep first", make a table *field → who writes it, in which flow → who trusts it*, and look for a field that is written before login and believed after it. **Fix:** one login function is the only writer of the login fields; each flow keeps its state under its own name (`session.reset = {...}`), with an expiry, and deletes it at the end; new session at login. **Test:** start reset, sign-up or MFA for B without finishing it, then call a protected address → 401.
+
+**Parallel sessions.** Decide and write down how many sessions an account may have. Not limiting them is acceptable for most apps if the user can see active sessions and end them, gets a message about a new device, and a password change ends the others. Admin and payment apps may need a limit. The limit is counted on the server at login. **Test:** log in with two browsers; "log out other devices" in one → the next request of the other gets 401.
+
+**"Remember me".** The cookie must hold neither password nor user ID, nor a value that can be computed from them. Use a random token (128 bits or more) stored as a hash, bound to the account, with its own expiry, replaced on every use, and revoked on logout and password change. It creates a normal session but does not count as a fresh login: sensitive actions ask for the password again, and MFA still applies (§3). **Test:** the old token after one use, after logout and after a password change → refused.
+
+## 12. Accounts over their lifetime: create, invite, verify, remove (CWE-286, CWE-269, CWE-284)
+
+Ask for each role: **whom can it create, invite, change and remove, and with which role?**
+- **Creating upwards.** A team admin invites someone with `role: owner`, or into another company (the role or tenant comes from the request). The server must allow only roles up to the caller's own, in the caller's own tenant.
+- **Invitations** that work twice, never expire, are not bound to the invited address, or stay valid after the inviter has left.
+- **Access by mail domain.** "Everyone with `@corp.example` may join" is safe only after the address is **verified**, and only if your app and your mail server read the address in the same way. Testers try quoted names, several `@`, comments, encoded words and accented domain names (`"a@corp.example"@evil.example`). Accept a plain format (one `@`, no quotes, brackets, spaces or control characters), take the domain from the parsed and converted value, and compare the whole domain.
+- **Verification of a new address** tied to address **and** account: changing the address again after the mail was sent must not verify the second one.
+- **Removal.** A removed or suspended person keeps working sessions, refresh tokens, API keys, webhooks, share links and scheduled jobs. Ending an account ends all of them. A connected integration that was switched off stops accepting events.
+- **Name reuse.** A freed user name or address is given to a new person who inherits old invitations, shares or links. Refer to accounts by an ID that is never reused.
+
+**Indicators.** The account line in "Grep first"; the list of places that check "is this account active": login only, or every request? **Test:** per role, invite with a higher role → 403; use an invitation with another address → refused; suspend a user, then use their old session, refresh token and API key → 401. Playbooks: fix-playbooks-code.md §14, §15, §17. Recipes 3 and 10.
+
+## 13. Passkeys and "log in again" requests: server checks (CWE-287, CWE-294, CWE-306)
+
+**Passkeys (WebAuthn).** In addition to §3, check in the code that calls the library: the challenge is made on the server, stored in the session and deleted after one use; the expected origin and RP ID are fixed settings, not taken from the request; for a login without a password, user verification is **required** on the server, not only asked for in the browser; the account is found by the credential ID and compared with the account that is logging in; adding or removing a passkey needs a recent login and sends a message. A weaker way around it (SMS, mailed link) sets the real strength of the login.
+
+**Asking the identity provider for MFA or a fresh login (OIDC).** Sending `acr_values` or `max_age=0` is only a wish: the browser carries the request, and the user can remove the parameter. After the callback the server must check the `acr` or `amr` value and `auth_time` **in the ID token**, and refuse when they are missing.
+
+**Indicators.** The passkey line in "Grep first": `expectedOrigin` built from a header, `requireUserVerification: false`, `acr_values` or `max_age` in the request without `acr` or `auth_time` in the callback. **Test:** the same signed answer twice; an answer for another origin; B's credential for A's login; an ID token without the requested `acr` or with an old `auth_time` → refused. Playbooks: fix-playbooks-code.md §17, §51.
+
 ---
 
 ## Checklist
@@ -316,3 +365,7 @@ An API that accepts both a session cookie and a bearer token has two front doors
 - [ ] Service-to-service: per-service credentials, client certificate required and its identity authorized, forwarded-cert headers trusted only from the proxy, audience checked, end-user identity carried through
 - [ ] Mixed cookie and token auth: CSRF on every cookie-authenticated route, same account checks on both paths, token types not interchangeable, revocation covers sessions, tokens and keys
 - [ ] Auth failures, lockouts, MFA changes and password resets logged (without secrets) and alerted on
+- [ ] SAML: signed assertion required, audience, recipient, time and `InResponseTo` checked, each response usable once, each customer's identity provider limited to its own accounts
+- [ ] No session field is written before login and trusted after it; users can see and end their sessions; "remember me" uses a random, hashed, rotating token
+- [ ] Nobody creates or invites above their own role or outside their tenant; suspending an account ends sessions, tokens, keys and integrations; access by mail domain only after verification with a strict address format
+- [ ] Passkey origin, RP ID, challenge and user verification checked on the server; requested `acr`/`max_age` confirmed in the ID token

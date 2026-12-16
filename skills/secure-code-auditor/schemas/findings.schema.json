@@ -79,6 +79,7 @@
             "justification": { "type": "string" }
           }
         },
+        "remediation": { "type": "string", "description": "The recommended fix in one or two sentences: what to change and where. Written for every finding; fix.summary records what was actually done." },
         "planned_test": { "type": "string", "description": "Optional. For an open finding: one line describing the test that will prove the fix (the Proof column of FIX_PLAN.md)." },
         "group": { "type": "string", "description": "Optional. Name of the root-cause group this finding is written up under in the report." },
         "ticket": { "type": "string" },

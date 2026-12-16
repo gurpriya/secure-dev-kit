@@ -722,6 +722,7 @@
     add("Compliance", arr(f.compliance).map(str).join(", "));
     add("Confidence", str(f.confidence));
     add("Locations", arr(f.locations).map((l) => str(l && l.file) + (l && l.line ? ":" + l.line : "")).join("\n"));
+    add("Recommended fix", str(f.remediation));
     add("Reason", str(f.status_reason));
     add("Compensating controls", arr(f.compensating_controls).map(str).join("; "));
     if (f.fix && typeof f.fix === "object") {

@@ -150,8 +150,9 @@ The fix PR is created with the workflow token, and GitHub doesn't start other wo
 ```
 skills/secure-code-auditor/      the Claude Code skill
   SKILL.md                       workflow, rules, severity guide
-  references/                    25 deep-dive files (languages, mobile, APIs, auth, web, LLM, supply chain, secrets, IaC, fix playbooks for code, platform and mobile, secure feature recipes, standards, compliance, methodology, tooling, findings lifecycle)
+  references/                    26 deep-dive files (languages, mobile, APIs, auth, web, LLM, supply chain, secrets, IaC, fix playbooks for code, platform and mobile, secure feature recipes, standards, compliance, methodology, tooling, findings lifecycle)
   scripts/recon.sh               read-only repo fingerprinting
+  scripts/check_report.py        checks that every finding and its fix reached the report and the plan
   scripts/aggregate_findings.py  validator + portfolio builder (stdlib only); ships with the skill so app repos can validate
   schemas/findings.schema.json   the findings.json format (JSON Schema 2020-12)
 schemas/, scripts/aggregate_findings.py   symlinks to the copies inside the skill (one source of truth)

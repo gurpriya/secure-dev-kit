@@ -54,6 +54,8 @@ The other references show *what the secure config looks like* (secrets-managemen
 | 22 | Exposed Terraform state / tfvars | Yes: rotate | M / M |
 | 23 | Missing audit logging and alerting | Yes | S / S |
 | 24 | Debug/admin/actuator endpoints exposed at the edge | Maybe | S / S |
+| 25 | Dangling DNS record, subdomain takeover | Yes: DNS zone | S–M / S |
+| 26 | Directory listing, backups and leftover files in the web root | Yes: check the running server; rotate if secrets were reachable | S / S |
 
 ---
 
@@ -458,6 +460,41 @@ The other references show *what the secure config looks like* (secrets-managemen
 - **Was it exploited?**: access logs for the paths from external IPs, especially large responses (`heapdump`) and POSTs to `env`, `loggers`, `jolokia`, `shutdown`; then usage logs for any secret that was exposed.
 - **Prove it**: from outside, `curl -i https://<HOST>/actuator/env` (and each inventoried path, plus an encoded variant) returns 401/403/404; internal scrape still works; production config has debug off (test). Record status codes.
 - **If you can't fix it now**: edge deny rule plus IP allowlist immediately, and rotate anything exposed. `mitigated`, with a `due` date for disabling at the source.
+- **Effort / risk of breakage**: S / S.
+
+---
+
+## DNS and published files
+
+### 25. Dangling DNS record / subdomain takeover
+- **In plain words**: a name under your domain still points to a hosting account, server address or mail service you no longer use. Someone else can take that account name and then speak under your name: fake login pages with a valid certificate, access to cookies, mail from your domain.
+- **Ask first**: who manages the DNS zone, and can they export it? Which services were cancelled in the last years? No answer: handle the records visible in the repo and list the export as a human action.
+- **Fix** (detection and Terraform sample: iac-cloud-containers.md §9):
+  1. `[You: DNS admin]` Export the zone (all record types) and store it without secrets; `[Claude]` compares it with the resources in the repo and marks every record whose target is not in use or unknown.
+  2. `[You: DNS admin]` For a record whose target no longer exists: **delete the record now**. If the name is still needed, first create the hosting again under your own account, then keep the record.
+  3. `[Claude]` In IaC replace text targets by references to the resource; add a policy test that refuses text targets of hosting providers.
+  4. `[Claude]` Remove wildcard trust: cookies without `Domain`, exact lists for CORS, CSP and OAuth redirect URIs.
+  5. `[You: hosting admin]` Switch on domain verification where the provider has it; add to the shutdown routine: "delete DNS first, then the hosting".
+- **Fixes that look right but aren't**: registering only the one name a report mentions; a redirect on the main site; lowering the TTL; removing the CNAME but leaving a wildcard record that points to the same provider; keeping the record "because we may need it again".
+- **Roll out without breaking production**: before deleting, look at the requests for that name for a week if the target still answers, and search code, mails and partner documents for it. Note the old value; putting a record back takes minutes.
+- **Was it exploited?**: open the name: does it show content that is not yours? Look in the public certificate transparency logs for certificates you did not order for that name; DMARC reports for mail from unknown senders. Foreign content: this is an incident. Delete the record, end sessions if cookies were set for the whole domain, inform whoever owns security.
+- **Prove it**: `dig +short CNAME <NAME>` and `dig +short A <NAME>` return nothing or a target you own; the policy test fails for a text target and passes for a reference; the zone comparison has no line "unknown".
+- **If you can't fix it now**: take the name back by creating the resource in your own account at the provider. `mitigated` with a `due` date.
+- **Effort / risk of breakage**: S for one record, M for a whole zone / S.
+
+### 26. Directory listing, backups and leftover files in the web root
+- **In plain words**: the web server hands out files nobody meant to publish: a list of a folder, an old copy of the configuration, a database dump, the Git folder, a test page. Attackers ask for these names on every server.
+- **Fix** (detection: web-frontend-and-middleware.md §17):
+  1. `[Claude]` Publish only the build output folder; fix `COPY`, `root` or `express.static`; extend `.dockerignore` (`.git`, `.env*`, `*.bak`, `*.sql`, `*.map`).
+  2. `[Claude]` Listing off in the server configuration; rules that answer 404 for dotfiles and backup endings, with an exception for `/.well-known/`.
+  3. `[Claude]` Remove sample, installer and info pages; a build test that lists the published folder and fails on endings outside the allowlist.
+  4. `[You: server or storage access]` Compare the **running** server and bucket with the repo: files copied there by hand are not in the code. Move backups to private storage, then delete them from the web root.
+  5. `[You]` Everything in a file that was reachable counts as read: rotate passwords and keys (playbook 1); a customer database needs the breach assessment at the end of this file.
+- **Fixes that look right but aren't**: an empty `index.html` in one folder; a `robots.txt` entry (it announces the path); renaming `backup.zip` to a longer name; blocking `.bak` but not `~`, `.old`, `.swp`; deleting the file but not the copy in the CDN cache.
+- **Roll out without breaking production**: search the logs for legitimate use of listings (partners who fetch files) and give them an export with a login. Rules for dotfiles must let certificate renewal under `/.well-known/` pass. Purge the CDN afterwards.
+- **Was it exploited?**: access log: answer 200 for names ending in `.bak`, `.sql`, `.zip`, `.env`, `.git/`, `phpinfo.php`, and large answers for folder addresses.
+- **Prove it**: against the production image started locally: a folder without an index page, `/.env`, `/.git/HEAD`, `/index.html.bak` → 403 or 404; a normal page, a style sheet and `/.well-known/` work; the build test fails when you add `x.sql`.
+- **If you can't fix it now**: delete the files and switch listing off today; the rest later. `mitigated`.
 - **Effort / risk of breakage**: S / S.
 
 ---

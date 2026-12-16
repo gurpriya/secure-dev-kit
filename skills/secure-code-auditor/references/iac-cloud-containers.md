@@ -24,6 +24,8 @@ rg -n -g '*.y*ml' -e 'automountServiceAccountToken:\s*true|kind:\s*ClusterRoleBi
 rg -n -g '*.y*ml' -g '*.json' -g '*.tf' -i -e '^\s*url:\s*(true\s*)?$|authorizer:\s*none|AuthType["\x27]?\s*[:=]\s*["\x27]?NONE|authorization_type\s*=\s*"NONE"|FunctionUrlConfig' -e 'Action:\s*["\x27]?\*["\x27]?\s*$|Resource:\s*["\x27]?\*' .   # Lambda function URLs; wildcard IAM in serverless/SAM. A bare `url:` line is only a finding when the lines under it do not set `authorizer: aws_iam` (read them: this pattern also matches the fixed form)
 rg -n -g '*.bicep' -g '*.json' -e "publicAccess\"?:\s*['\"]?(Container|Blob)" -e "defaultAction\"?:\s*['\"]?Allow" .   # Azure containers readable anonymously (Container = listable)
 rg -n -g '*.y*ml' -e 'namespaceSelector:\s*\{\}|podSelector:\s*\{\}' .   # NetworkPolicy that allows everything
+rg -n -i -g '*.tf' -g '*.y*ml' -g '*.json' -g '*.bicep' -g '*.zone' -g 'CNAME' -g '*dns*' -e '\btype["\x27]?\s*[=:]\s*["\x27]?(CNAME|NS|MX)\b|\sIN\s+(CNAME|NS|MX)\s' -e '\.(s3[.-][\w.-]*amazonaws\.com|s3-website[\w.-]*|cloudfront\.net|elasticbeanstalk\.com|azurewebsites\.net|cloudapp\.(net|azure\.com)|trafficmanager\.net|azureedge\.net|blob\.core\.windows\.net|github\.io|herokuapp\.com|herokudns\.com|netlify\.app|vercel\.app|pages\.dev|fly\.dev|myshopify\.com|zendesk\.com)\b' .   # §9 DNS records and hosting addresses written as text: does the target still exist, and who owns it?
+rg -n -i -e 'chmod\s+(-\w+\s+)*(0?777|0?666|[ao]+\+\w*w)\b|chmod\(\s*[^,\n]+,\s*(0o?)?(777|666)\b|\b0o?(777|666)\b|umask\s*\(?\s*0+\b|defaultMode:\s*0?(777|666|511)\b' -e '^(COPY|ADD)\s+[^\n]*--chmod=0?777' -g '!*.md' -g '!*lock*' .   # §10 files everyone may write
 ```
 
 Labels: OWASP Top 10:2025 **A02 Security Misconfiguration** (2021: A05), A01 for public exposure/IAM; CWE-250 (unnecessary privileges), CWE-732, CWE-284, CWE-311, CWE-798. Baselines: Kubernetes **Pod Security Standards** (PSS), **CIS AWS Foundations v5.0.0** (as automated in Security Hub CSPM), NSA/CISA Kubernetes Hardening Guidance v1.2.
@@ -389,3 +391,51 @@ subprocess.run(["convert", os.path.join("/tmp", os.path.basename(key)), "out.png
 
 **Process**
 - [ ] hadolint, `trivy config`, checkov (or kics) run, kube-linter/kubescape on rendered manifests; Checkov / Security Hub / CIS IDs cited only where verified; runtime CSPM (Prowler / Security Hub) recommended for drift IaC review cannot see.
+
+## 9. DNS records that point to nothing: subdomain takeover (CWE-350, CWE-284)
+
+**Exploit.** `shop.example.com` is a CNAME for a hosting address (`example-shop.<provider>`). The hosting is cancelled, the DNS record stays. Anyone can now register the same name at the provider and answer under **your** subdomain, with a valid certificate: phishing, reading cookies set for `.example.com`, passing CORS and CSP rules or OAuth redirect lists that trust `*.example.com`. The same applies to
+- **NS records** for a sub-zone that was deleted at the DNS provider (worst case: the attacker controls all names below it);
+- **A/AAAA records** for a cloud address you gave back (no Elastic IP reserved any more);
+- **MX and SPF `include:`** for a cancelled mail service (mail in your name);
+- **names in code**: a script, download, bucket, package or redirect address on a domain or bucket that no longer exists.
+
+**Indicators.** The DNS line in "Grep first". For each record in the repo ask: is the **target** created in the same repo or still in use, and by whom? A `CNAME` written as plain text (`"myapp.azurewebsites.net"`) instead of a reference to the resource is the usual cause: deleting the app leaves the record. List the names the app trusts with a wildcard (cookies with `Domain=`, CORS, CSP, OAuth redirect URIs).
+
+Code shows only the records kept in the repo. The full answer needs the zone export of the DNS provider: list it as a human action and set confidence `possible` until it is there.
+
+**Fix.** Delete the record **before** the hosting. In Terraform let the record refer to the resource (`records = [aws_cloudfront_distribution.site.domain_name]`), so both go together. Use the provider's proof of ownership (a TXT verification record, `asuid` on Azure App Service, domain verification on GitHub Pages). Remove wildcard records and wildcard trust: cookies without `Domain` (`__Host-`), exact lists for CORS and redirects. Compare the DNS zone with the running resources every month.
+```hcl
+# VULNERABLE: the name outlives the bucket or app
+resource "aws_route53_record" "promo" {
+  zone_id = var.zone_id
+  name    = "promo"
+  type    = "CNAME"
+  ttl     = 300
+  records = ["example-promo.s3-website-us-east-1.amazonaws.com"]
+}
+# FIXED: tied to the resource; removing the site removes the record
+resource "aws_route53_record" "promo" {
+  zone_id = var.zone_id
+  name    = "promo"
+  type    = "A"
+  alias {
+    name                   = aws_cloudfront_distribution.promo.domain_name
+    zone_id                = aws_cloudfront_distribution.promo.hosted_zone_id
+    evaluate_target_health = false
+  }
+}
+```
+**Test.** A policy test fails on a CNAME whose value is a plain text address of a hosting provider. Live, for your own names only: `dig +short CNAME promo.example.com`, then open the address: "no such app / bucket / site" from the provider means the name can be claimed. Do not claim it to prove the point; delete the record. Playbook: fix-playbooks-platform.md §25.
+
+## 10. File permissions on servers, images and volumes (CWE-732, CWE-276)
+
+**Exploit.** A second process, a neighbouring container or a web shell with few rights reads a key file that everyone may read, or changes a script that root runs later. A web process that may write to its own code folder turns a file-write bug into code execution.
+
+**Indicators.** The permission line in "Grep first": `chmod 777` or `666`, `chmod -R` on the app folder, `umask 0`, Kubernetes `defaultMode: 0777`, secret volumes without a `defaultMode` (the default `0644` lets every user in the container read them), `COPY --chown=app` for the whole code folder, keys written by code without a mode (`open(path, "w")`).
+
+**Fix.** Code belongs to root and is read-only for the app user (`readOnlyRootFilesystem: true`, §3.1), writing only to one data folder without execute rights. Secret files `0400`, or `0440` with `fsGroup`. Create sensitive files with the mode at once (`os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)`, Node `fs.writeFile(path, data, { mode: 0o600 })`), not with `chmod` afterwards. **Test:** in a local container of the image, as the app user: `find / -xdev -type f -perm -0002 -not -path "/proc/*"` lists nothing, and `touch` in the code folder fails.
+
+**Checklist for §9 and §10**
+- [ ] Every DNS record in the repo refers to a resource or has a named owner; zone export compared with running resources; no wildcard trust in subdomains
+- [ ] No world-writable files, code not writable by the app user, secret files readable by their user only
