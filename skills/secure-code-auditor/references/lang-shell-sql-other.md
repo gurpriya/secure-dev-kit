@@ -42,6 +42,9 @@ rg -n -g '*.{pl,pm,cgi,t}' -e '\bopen\s*\(?\s*[^,;]+,\s*[^,;]+\)?\s*(;|\bor\b|\|
 # Lua, and Lua sent to Redis from other languages
 rg -n -g '*.lua' -e '\bloadstring\b|\bload\s*\(|\bdofile\b|os\.execute|io\.popen|ngx\.(say|print)\(.*(ngx\.var|get_uri_args)|\.\.\s*ngx\.var|ngx\.quote_sql_str' .
 rg -n -g '*.{js,ts,py,rb,php,go,java}' -e '\.(eval|Eval)\(\s*(ctx,\s*)?(f["\x27]|[`"\x27][^)]*(\$\{|["\x27]\s*\+|#\{|\s%\s))' .
+rg -n -g '*.{sh,bash}' -g '*Dockerfile*' -g '*cron*' -e '\b(tar|chown|chmod|rsync|zip|scp)\s[^|;&#\n]*\s\*(\s|$)' -e '\b(curl|wget)\b[^#\n]*\|\s*(sudo\s+)?(tar|bash|sh|python3?)\b' -e '\b(curl|wget)\b[^#\n]*http://' -e '^\s*\w*(URL|HOST|BASE)\w*=["\x27]?http://' .   # a bare * turns file names into options; downloads that are unpacked or run unchecked, or fetched without TLS
+rg -n -U -i -g '*.sql' -e '\bformat\s*\([^;]*?%s' -e '\bexecute\b[^;]*?\|\|' .   # plpgsql text built from values, also over several lines: %s inserts as is, %I quotes a name, %L quotes a value
+rg -n -i -g '*.sql' -e 'create (or replace )?function|security definer|set search_path|revoke\s[^;]*from public' .   # every definer function: fixed search_path, `revoke ... from public`, and a check of the caller inside?
 ```
 
 ## Shell scripts (CWE-78, CWE-88, CWE-367)

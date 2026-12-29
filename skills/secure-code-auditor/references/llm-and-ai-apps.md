@@ -18,7 +18,7 @@ rg -l -0 -i 'openai|anthropic|langchain|llama_?index|ollama|bedrock|vertexai|gen
 rg -n 'PythonREPLTool|create_sql_agent|SQLDatabaseChain|allow_dangerous_(code|requests|deserialization)|ShellTool|LLMMathChain' .
 rg -n -i '(system_prompt|instructions|preamble).*(api[_-]?key|password|secret|sk-|postgres://|Bearer )' .   # §3
 rg -n 'similarity_search(_with_score)?\(|as_retriever\(|index\.query\(|collection\.query\(|[$]vectorSearch' .   # §5: is a tenant/ACL filter applied from the session?
-rg -n 'pickle\.loads?\(|joblib\.load\(|trust_remote_code *= *True|allow_pickle *= *True|safe_mode *= *False' .   # §7
+rg -n 'pickle\.loads?\(|joblib\.load\(|trust[-_]remote[-_]code|allow_pickle *= *True|safe_mode *= *False' .   # §7
 rg -n 'torch\.load\(' . | rg -v 'weights_only *= *True'
 rg -n 'from_pretrained\(|hf_hub_download\(|snapshot_download\(' . | rg -v 'revision *='
 rg -n -e '@mcp\.tool|server\.tool\(|registerTool\(|setRequestHandler\(' .                                    # §10 MCP tool handlers
@@ -264,7 +264,7 @@ Use a partitioned index or namespace per tenant for strong isolation. Store sour
 
 **Indicators.**
 ```
-rg -n "pickle\.loads?\(|joblib\.load\(|dill\.load|cloudpickle\.load|np\.load\(.*allow_pickle *= *True|trust_remote_code *= *True|keras\.models\.load_model\(.*safe_mode *= *False|tf\.keras.*Lambda|yaml\.load\(|mlflow\.pyfunc\.load_model" .
+rg -n "pickle\.loads?\(|joblib\.load\(|dill\.load|cloudpickle\.load|np\.load\(.*allow_pickle *= *True|trust[-_]remote[-_]code|keras\.models\.load_model\(.*safe_mode *= *False|tf\.keras.*Lambda|yaml\.load\(|mlflow\.pyfunc\.load_model" .
 rg -n "torch\.load\(" . | rg -v "weights_only *= *True"                           # single-line calls; check multi-line ones by hand
 rg -n "from_pretrained\(|hf_hub_download\(|snapshot_download\(" . | rg -v "revision *="   # unpinned model revisions
 ```

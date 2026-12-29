@@ -36,6 +36,7 @@ rg -n -g '*.php' -e '(update|add|delete)_option\(|update_user_meta\(|wp_(insert|
 # Image and document parsers, runtime version
 rg -n -g '*.php' -e 'new\s+\\?Imagick\(|readImage(Blob)?\(|imagecreatefrom\w+\(|Intervention\\Image|ghostscript|soffice|ffmpeg|FFI::' .
 rg -n -i --hidden -g '!.git' -g '*Dockerfile*' -g 'composer.json' -g '.tool-versions' -g '.php-version' -g '*.y*ml' -e '^FROM\s+\S*(php|wordpress)' -e '"php"\s*:|php-version|^php\s' -e '^\d+\.\d+' .
+rg -n -g '*.php' -e 'esc_sql\(|sanitize_(text_field|key)\([^\n]*(order|sort)' -e '(?i)order\s+by\s+[^"\x27\n]*[{$]' .   # esc_sql protects only inside quotes: useless in ORDER BY, column names and numbers
 ```
 
 ## Sink table

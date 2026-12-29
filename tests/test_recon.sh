@@ -32,6 +32,10 @@ echo '{"hooks":{}}' > "$R/.claude/settings.json"
 echo 'app.get("/own-skill")' > "$R/.claude/skills/secure-code-auditor/x.js"
 echo 'app.get("/other-checkout")' > "$R/.claude/worktrees/w/x.js"
 echo 'bind 0.0.0.0' > "$R/deploy/redis.conf"; echo 'services: {}' > "$R/deploy/compose.yaml"
+mkdir -p "$R/desk"; echo '{"devDependencies":{"electron": "1"}}' > "$R/desk/package.json"
+printf "auth.post('/login-x', h)\n" > "$R/deploy/auth.js"
+printf 'server {\n  location /gate-x/ {\n  }\n}\n' > "$R/deploy/nginx.conf"
+printf 'DB_PASSWORD=zq8Xw2LmP4\nOTHER_TOKEN=${FROM_ENV}\n' > "$R/deploy/local.env"
 echo 'contract A {}' > "$R/contracts/A.sol"; echo '{"manifest_version": 3}' > "$R/ext/manifest.json"
 printf '#!/bin/sh\ntouch "%s/EXECUTED"\n' "$T" > "$R/semgrep"; chmod +x "$R/semgrep"
 fail=0
@@ -55,6 +59,8 @@ run() {  # $1 = label, rest = env
   check "$out" '  - grpc'
   check "$out" 'config/defaults.json: 1'
   check "$out" '.claude/settings.json'; check "$out" 'deploy/redis.conf'; check "$out" 'deploy/compose.yaml'
+  check "$out" 'desk/package.json'; check "$out" '/login-x'; check "$out" 'location /gate-x/'
+  check "$out" 'deploy/local.env: 1'; reject "$out" 'zq8Xw2LmP4'
   check "$out" 'NOT COVERED'; check "$out" 'contracts/A.sol'; check "$out" 'ext/manifest.json'
   reject "$out" '/own-skill'; reject "$out" '/other-checkout'; reject "$out" '.claude/skills/secure-code-auditor/x.js'
   reject "$out" 'zq8Xw2LmP4vRt9K'; reject "$out" 'tests/key.js: 1'

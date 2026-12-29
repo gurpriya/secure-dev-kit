@@ -40,6 +40,7 @@ rg -n -i -e '(send|create)_?push|push_?(challenge|approval|login)|approve_?(logi
 rg -n -i -e 'xmlseclibs|php-saml|xml-crypto|canonicali[sz]e' -g '!*.md' .   # §10 XML signature libraries (compare the version, lockfiles included) and home-made canonicalisation
 rg -n -i -e '/scim|scim2?[-_.]|\bexternal_?id\b|urn:ietf:params:scim' -g '!*.md' -g '!*lock*' .   # §14 accounts created by a customer's directory (SCIM)
 rg -n -i -e '(verified|claimed|sso|email|allowed)_?domains?\b' -e 'domain\s*[:=]\s*(req|request|body|input|params|dto)\b' -e '(HasSuffix\([^)\n]*,|end_with\?\()\s*["\x27]@' -g '!*.md' -g '!*lock*' .   # §14 mail domains that decide who may log in or join: who proved that they own them?
+rg -n -i -g '!*.md' -g '!*lock*' -e 'where\s+(\w+\.)?(lower\()?email\)?\s*=' -e '(findOne|findUnique|findFirst|find_by|filter_by|get)\(\s*\{?\s*(where:\s*\{\s*)?email\b' .   # account looked up by e-mail alone: in SSO, SCIM and invitation code the tenant must be part of the condition (§7, §14)
 ```
 
 Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/640/1463/1464; ASVS `v5.0.0`: V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.

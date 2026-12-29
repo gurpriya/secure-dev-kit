@@ -195,6 +195,8 @@ match_files '(^|/)(src-tauri/|tauri\.conf\.json|electron-builder\.(ya?ml|json|js
 match_files '(^|/)manifest[^/]*\.json$' | LC_ALL=C tr '\n' '\0' > "$TMP/manifest0"
 SEARCH_IN "$TMP/manifest0" -l -e '"manifest_version"' | sort | head -10 | clean
 
+if [ -s "$TMP/deps0" ]; then SEARCH_IN "$TMP/deps0" -l -e '"(electron|@tauri-apps/api)"[[:space:]]*:' | sort | head -10 | clean; fi
+
 hr "Files that run or steer tools when the repo is opened (supply-chain-and-cicd.md 2.6, llm-and-ai-apps.md 14)"
 match_files '(^|/)(\.vscode/[^/]+\.json|[^/]+\.code-workspace|\.?devcontainer[^/]*(/.*)?\.json|\.envrc|\.?mise\.toml|\.gitmodules|\.husky/.+|\.(claude|cursor|codex|gemini|amazonq|kiro)/.+|\.mcp\.json|AGENTS\.md|CLAUDE\.md|GEMINI\.md|SKILL\.md|copilot-instructions\.md)$' | head -40 | clean
 
@@ -216,7 +218,10 @@ match_files -i '(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.key|id_rsa|id_ed25519|[^/]*
 hr "Files with secret-like values (names and counts only, values NOT shown; tests left out)"
 # A key name such as secret, password, token or api_key, then : or =, then a quoted value of 12+ characters.
 SECRET_VALUE_RE="(secret|passw(or)?d|api[_-]?key|access[_-]?key|token|private[_-]?key|signing[_-]?key)[\"']?[[:space:]]*[:=][[:space:]]*[\"'][^\"'[:space:]]{12,}[\"']"
-SEARCH -i -e "$SECRET_VALUE_RE" | LC_ALL=C awk -v test_re="$TEST_RE" '
+# In env, YAML and conf files also unquoted values (6+ characters, no variable reference).
+match_files '(^|/)[^/]*\.env[^/]*$|\.(ya?ml|conf|properties|toml)$' | grep -v -E '(^|/)pnpm-lock\.yaml$' | LC_ALL=C tr '\n' '\0' > "$TMP/env0"
+SECRET_PLAIN_RE="^[[:space:]]*(-[[:space:]]*|export[[:space:]]+)?[A-Za-z0-9_.-]*(SECRET|PASSW(OR)?D|APIKEY|[_-]KEY|TOKEN)[[:space:]]*[:=][[:space:]]*[^[:space:]\"'\$\`{}<>&*|!#]{6,}[[:space:]]*\$"
+{ SEARCH -i -e "$SECRET_VALUE_RE"; SEARCH_IN "$TMP/env0" -e "$SECRET_PLAIN_RE"; } | LC_ALL=C awk -v test_re="$TEST_RE" '
   { if (!match($0, /:[0-9]+:/)) next; path = substr($0, 1, RSTART - 1)
     if (path ~ test_re || path ~ /\.(example|sample|template)/) next
     if (!(path in n)) order[++k] = path; n[path]++ }
@@ -236,6 +241,8 @@ SEARCH -e '[[:alnum:]_]*([Rr]outer|[Aa]pp|[Ss]erver)\.(get|post|put|patch|delete
        -e 'export (async )?function (GET|POST|PUT|PATCH|DELETE)([^A-Za-z]|$)' \
        -e '(Query|Mutation|Resolver)[^A-Za-z].*[{(]' \
        -e '\.(add|register|handle|on)\([[:space:]]*["'\''](GET|POST|PUT|PATCH|DELETE)["'\'']' \
+       -e '^[[:space:]]*(export )?[a-z][[:alnum:]_]*\.(get|post|put|patch|delete)\([[:space:]]*["'\''`]/' \
+       -e 'register_rest_route\(|wp_ajax_|Deno\.serve\(|Bun\.serve\(|ipcMain\.(handle|on)\(|onMessage(External)?\.addListener\(|Basic\.consume\(|@mcp\.tool' \
        -e 'add_url_rule\(|add_route\(|add_api_route\(|\.add_(get|post|put|patch|delete)\('
 # Rails DSL (`get "x"`, `resources :y`) only in routes files: the bare words also
 # match Terraform `resource "aws_..."` and plenty of prose.
@@ -253,11 +260,14 @@ hr "gRPC methods (rpc lines in *.proto, per folder)"
 match_files '\.proto$' | LC_ALL=C tr '\n' '\0' > "$TMP/proto0"
 SEARCH_IN "$TMP/proto0" -e '^[[:space:]]*rpc[[:space:]]+[A-Za-z_]' | by_folder
 
-hr "Gateway and route files (JSON/YAML with prefix, upstream or paths; per folder)"
+hr "Gateway and route files (JSON/YAML with prefix, upstream or paths; nginx, Apache, Caddy; per folder)"
 # tsconfig "paths" and workflow "paths:" filters are something else.
 match_files '\.(json|ya?ml)$' | grep -v -E '(^|/)(tsconfig[^/]*\.json|jsconfig\.json|package(-lock)?\.json|pnpm-lock\.yaml|\.github/.*)$' \
   | LC_ALL=C tr '\n' '\0' > "$TMP/route_conf0"
-SEARCH_IN "$TMP/route_conf0" -e '"(prefix|upstream|paths)"[[:space:]]*:|^[[:space:]]*-?[[:space:]]*(paths|upstream|prefix):' | by_folder
+SEARCH_IN "$TMP/route_conf0" -e '"(prefix|upstream|paths)"[[:space:]]*:|(^|[{,])[[:space:]]*-?[[:space:]]*(paths|upstream|prefix):' > "$TMP/gw"
+match_files '\.conf$|(^|/)Caddyfile$' | LC_ALL=C tr '\n' '\0' > "$TMP/conf0"
+SEARCH_IN "$TMP/conf0" -e '^[[:space:]]*(location|proxy_pass|ProxyPass|reverse_proxy|handle_path)[[:space:]]' >> "$TMP/gw"
+by_folder < "$TMP/gw"
 
 hr "SOAP / WSDL (files, first 20; tests left out)"
 SEARCH -i -l -e 'soapaction|soapenv|soap:envelope|schemas\.xmlsoap\.org|www\.w3\.org/2003/05/soap|wsdl|(^|[^a-z])soap([^a-z]|$)' \
