@@ -1,6 +1,6 @@
 # Authentication, sessions and tokens
 
-**Load when:** the code handles login, signup, password storage or reset, MFA/passkeys, session cookies, JWTs, API keys, OAuth 2.0 / OIDC (as client, resource server or authorization server), "remember me", or logout.
+**Load when:** the code handles login, signup, password storage or reset, MFA/passkeys, session cookies, JWTs, API keys, OAuth 2.0 / OIDC (as client, resource server or authorization server), "remember me", logout, company login domains or SCIM directory sync.
 
 ## Grep first (run from the repo root; confirm each hit in the section named)
 ```bash
@@ -33,9 +33,16 @@ rg -n -i -e 'SAMLResponse|RelayState|passport-saml|node-saml|samlify|saml2-js|py
 rg -n -i -e '\bsession(\.|\[\s*["\x27:]|\.(set|put|setAttribute)\(\s*["\x27])\w*(user|uid|email|reset|verif|step|pending|otp|mfa|role|admin)\w*["\x27]?\]?\s*(=[^=]|,)' -e 'remember_?(me|token|user|cookie)|persistent_?login' -g '!*.md' -g '!*test*' .   # §11 session fields: which flow writes each, who trusts it? "remember me" tokens
 rg -n -i -e '\b(invite|invitation|provision|deprovision|deactivate|suspend|disable)_?\w*\s*\(' -e '\b(is_?active|disabled_?at|suspended_?at|deleted_?at|is_?disabled)\b' -e 'endsWith\(\s*["\x27`]@|split\(\s*["\x27]@["\x27]\s*\)' -g '!*.md' -g '!*test*' .   # §12 who may create whom; is "active" checked on every request? access by mail domain
 rg -n -e 'verify(Registration|Authentication)(Response)?\(|expected(Origin|RPID|Challenge)|expected_(origin|rp_id|challenge)|[rR]equire_?[uU]ser_?[vV]erification|userVerification' -e 'acr_values|\bmax_age=|auth_time|\bamr\b' -g '!*.md' -g '!*lock*' .   # §13 passkey checks on the server; requested MFA or fresh login verified in the ID token?
+rg -n -i -e 'microsoftonline\.com/(common|organizations|consumers)|ValidateIssuer\s*=\s*false|issuerValidator' -e '(jwks|key)s?_?(cache|store|map)\w*(\[|\.get\()\s*[\w.]*kid' -g '!*.md' .   # §7 login open to every company of a provider: is the issuer compared with your customer list? key cache without the issuer
+rg -n -i -e '(decode|parse|verify|atob|find\w*|get|unseal)\w*\(.{0,40}(query|args|params|GET)\W{0,4}state\b' -g '!*.md' .   # §7 callback that finds the user from `state`: is it compared with the user of this session?
+rg -n -i -e 'compactDecrypt|jwtDecrypt|EncryptedJWT|JWEDecrypter|jwe\.decrypt|RSA1_5' -e 'PBES2|\bp2c\b' -e 'dpop|cnf\b.{0,10}jkt' -g '!*.md' -g '!*lock*' .   # §6 encrypted tokens: is the inner signature required? §7 DPoP: every field checked?
+rg -n -i -e '(send|create)_?push|push_?(challenge|approval|login)|approve_?(login|sign_?in)|number_?match' -g '!*.md' -g '!*lock*' .   # §3 push approval: number to type, limit on prompts?
+rg -n -i -e 'xmlseclibs|php-saml|xml-crypto|canonicali[sz]e' -g '!*.md' .   # §10 XML signature libraries (compare the version, lockfiles included) and home-made canonicalisation
+rg -n -i -e '/scim|scim2?[-_.]|\bexternal_?id\b|urn:ietf:params:scim' -g '!*.md' -g '!*lock*' .   # §14 accounts created by a customer's directory (SCIM)
+rg -n -i -e '(verified|claimed|sso|email|allowed)_?domains?\b' -e 'domain\s*[:=]\s*(req|request|body|input|params|dto)\b' -e '(HasSuffix\([^)\n]*,|end_with\?\()\s*["\x27]@' -g '!*.md' -g '!*lock*' .   # §14 mail domains that decide who may log in or join: who proved that they own them?
 ```
 
-Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/613/640; ASVS `v5.0.0`: V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
+Labels: A07:2025 Authentication Failures (A07:2021 Identification and Authentication Failures); A04:2025 for weak hashing; API2:2023; CWE-287/306/307/384/521/522/798/916/345/347/640/1463/1464; ASVS `v5.0.0`: V6 (Authentication), V7 (Session), V9 (Self-contained tokens), V10 (OAuth/OIDC), V11 (Crypto). Normative sources: NIST SP 800-63B-4, RFC 8725 (JWT BCP), RFC 9700 (OAuth 2.0 Security BCP, Jan 2025). OAuth 2.1 is still an Internet-Draft as far as this skill knows (verify current status); do not cite it as a standard.
 
 ---
 
@@ -90,6 +97,10 @@ Note: the final publication date was not confirmed in research (page timestamp A
 **MFA bypass via side doors (attacker steps).** 1) Log in with a stolen password; MFA prompt appears. 2) Instead of the TOTP, pick "try another way": SMS to a number the attacker SIM-swapped, an emailed code (the attacker already owns the mailbox), a "lost my device" flow that disables MFA after email confirmation, or support chat. 3) Or skip the UI: the mobile/legacy API, `/api/v1/login`, basic-auth/app-password endpoints, the SSO/social-login callback, the "magic link" flow or the password-reset flow all issue a full session without checking that the account has MFA enrolled. Indicators: more than one code path that calls `create_session`/`login(user)`; reset or magic-link handlers that log the user in; MFA enforced in a frontend route guard only.
 
 **Fix.** Issue a *partial* session state (`mfa_pending`) that only the MFA endpoints accept, then rotate the session ID when MFA completes. Limit attempts per user and per challenge. Reject reused codes. Hash backup codes and make them single-use. Require reauthentication plus a notification for MFA changes. Route **every** login path (password, SSO, magic link, reset, remember-me, API) through one function that enforces the account's MFA requirement; recovery factors are at least as strong as the primary (an emailed code must not disable TOTP or a passkey), and MFA removal via support follows a documented identity-proofing process with a cooling-off delay and notifications to all factors. Prefer phishing-resistant **WebAuthn/passkeys**: verify the challenge (random, single-use, server-stored), the origin and RP ID, the signature against the registered credential, and the user-verification flag when required. Track the sign counter and flag clones where authenticators support it (synced passkeys often report 0). Use a maintained library (`@simplewebauthn/server`, `py_webauthn`, `webauthn4j`, `go-webauthn`) rather than hand parsing. Passkey deployment specifics were not researched in depth, so verify library APIs.
+
+**Push approval and "MFA fatigue".** The attacker has the password and sends login prompts to the victim's phone until the victim taps "Approve" to make it stop. Approve/deny without a number is a finding: NIST SP 800-63B-4 no longer accepts it, a secret has to pass between the two devices. Fix: the login page shows a number that the user types into the app; the prompt shows place, device and application; a limit on prompts per account and hour; after a few refusals stop, alert, and ask for a new password. Test: one prompt above the limit is not sent; an approval without the number → refused.
+
+**Falling back to a weaker method.** A phishing page reports a browser "without passkey support", the server offers password and SMS code, and the attacker relays both. Look for: the methods on offer chosen from the user agent or a request field; no account setting "passkey only"; no message when a weaker method is used. Fix: the server decides per account which methods count; with a passkey enrolled the weaker way needs an extra step and sends a notice; admins can forbid it for their company. Test: login for a passkey-only account with an old user agent, and a direct call of the SMS endpoint → refused.
 
 ## 4. Account enumeration and brute force
 
@@ -179,6 +190,10 @@ jwt.decode(t, key, algorithms=["RS256"], audience=AUD, issuer=ISS,
 
 Ignore `jku`/`x5u`/`jwk` headers unless matched against an allowlist. HMAC keys: ≥256-bit random, from a secret store. Access tokens short-lived (5–15 min) with refresh rotation. Keep a revocation path (deny-list `jti`, or a session version claim checked server-side) for logout, password change and compromise. Do not put PII or secrets in claims. Use JWE if confidentiality is needed, and don't compress before encrypting (§3.6).
 
+**Encrypted is not signed.** A JWE is encrypted with your **public** key, so anyone can make one. Code that believes the claims because decryption worked accepts a token the attacker wrote ("admin"). Fix: after decrypting, require a **signed** token inside and verify it as above; an unsigned inner token is an error. pac4j-jwt had this flaw: 4.5.9, 5.7.9, 6.3.3 or later (CVE-2026-29000). Test: a token encrypted with the public key around an `alg: none` token → 401.
+
+**Tokens that cost too much to check.** The token header sets the work: a huge PBES2 `p2c` (hash rounds) or a small compressed JWE that unpacks to gigabytes keeps the server busy without a login. Fix: allow only the algorithms you use (no `PBES2-*`), cap `p2c`, token length and unpacked size, accept the compact form only (three or five parts, no JSON form), and fetch keys for an unknown `kid` at most once in a while.
+
 **Storage.** Do not keep JWTs, refresh tokens or session IDs in `localStorage`/`sessionStorage`, because any XSS steals them. Prefer HttpOnly cookies or a **Backend-for-Frontend** (BFF) that holds tokens server-side and gives the SPA a session cookie. Indicators: `rg -n -i "(local|session)Storage\.setItem\(['\"][^'\"]*(token|jwt|access|refresh|session)" .` (catches `authToken`, `accessToken`), and `Authorization: Bearer ${localStorage...}`.
 
 ## 7. OAuth 2.0 (RFC 9700) and OpenID Connect
@@ -199,6 +214,13 @@ Ignore `jku`/`x5u`/`jwk` headers unless matched against an allowlist. HMAC keys:
 - **Device-code phishing (RFC 8628):** the attacker starts a device flow, sends the victim the real verification link and user code ("enter this code to join the call"), the victim approves on the genuine sign-in page, and the attacker's polling request receives tokens for the victim's account. No code bug is needed on the victim's side.
 - **Authorization-server gaps (when you issue tokens yourself):** a code not bound to the client, redirect URI and PKCE challenge it was issued for; a code accepted twice; `redirect_uri` not compared again at the token endpoint; open dynamic client registration that accepts any redirect URI or fetches `jwks_uri`/`logo_uri` from the caller (SSRF).
 
+- **Login finished by another person:** "Connect your account" links from chat, mobile or a partner app where the callback finds the user from `state` alone. The attacker starts the flow for their own account and sends the link; the victim approves, and the victim's tokens land in the attacker's account. PKCE does not help.
+- **Mix-up between connectors:** one client, many connectors or tenants. A hostile connector sends the victim on to the honest provider with the same `state`, and the client then delivers the honest code to the hostile token address. Comparing `iss` is not enough when several connectors share an issuer or the provider sends none.
+- **Any company may log in:** a multi-tenant provider address (Entra `/common`, `/organizations`) with the issuer check off. A genuinely signed token from the **attacker's** company is accepted. The same happens when signing keys are cached under `kid` alone and two issuers use the same `kid`.
+- **Shared consent at a broker:** your server uses **one** client registration upstream for many downstream apps. The provider remembers the consent given for app 1 and hands app 2 a code without asking.
+- **Client assertion used elsewhere:** the client signs `private_key_jwt` with `aud` = the token address it read from a hostile server's metadata, and that server replays it at the honest one.
+- **DPoP checked by half:** the proof's signature is verified but not what it was made for, so a captured proof works for another address, token or time.
+
 **Indicators.**
 ```
 rg -n "response_type=token|response_type: *['\"]token|grant_type=password|implicit|redirect_uri.*(startsWith|startswith|includes|contains|match\(|\*)|code_challenge_method=plain|state *= *['\"]|nonce *= *None|verify_(at_hash|nonce)|email_verified" .
@@ -212,6 +234,12 @@ Look for callbacks that never compare `state` with the value stored in the sessi
 - `state`: one-time and bound to the user agent (PKCE may replace it for CSRF only once AS PKCE support is confirmed). OIDC: validate `nonce`, plus ID token signature, `iss`, `aud` (and `azp` where present), and `exp`.
 - Multiple AS: validate the `iss` response parameter (RFC 9207) against the issuer stored per request.
 - Refresh tokens for public clients: **sender-constrained (DPoP RFC 9449 / mTLS RFC 8705) or rotated** with reuse detection, which revokes the family on replay. Access tokens audience-restricted; resource servers reject tokens not meant for them. Never put access tokens in URLs.
+- DPoP: one header, `typ` `dpop+jwt`, an asymmetric algorithm from your list, **no private key** in `jwk`; `htm` and `htu` equal to this request, `iat` recent, `jti` not seen before (kept at least as long as the time window), `ath` equal to the hash of the access token, and the key equal to the token's `cnf.jkt` (RFC 9449 section 4.3).
+- Account-linking callbacks: the person who finishes must be the person who started. Require the session of the initiating user (or a fresh login) and compare the user IDs before the code is exchanged. **Test:** A starts, B opens the link → refused, nothing stored.
+- Several connectors: store connector, provider and tenant in the session at the start, use a redirect address of its own for each connection, compare both on return, and take the token address from the **stored** record.
+- Multi-tenant login: `iss` and the tenant (`tid` for Entra) belong to a customer you have set up; the account key is `(iss, sub)` or `(tid, oid)`; signing keys are cached per issuer **and** `kid`. **Test:** a valid token from an unknown tenant → 401.
+- Broker: your own consent page for each downstream client before you send the user on, remembered per client (llm-and-ai-apps.md §10 for MCP proxies).
+- Client assertions: `aud` is the issuer of the authorization server, one value and not a list; a separate key for each server.
 - Client authentication: prefer `private_key_jwt` or mTLS over shared secrets. Keep client secrets out of SPAs and mobile apps.
 - Only link accounts on `email_verified=true` from a trusted IdP, keyed on `(iss, sub)`, not on email.
 - Scopes: the authorization server issues at most the intersection of requested, client-allowed and user-approved scopes, and never widens on refresh. Every resource-server endpoint names the scope it needs and compares whole scope tokens (split on spaces), not substrings.
@@ -250,6 +278,8 @@ rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|se
 Set-Cookie: __Host-SessionID=<opaque>; Secure; HttpOnly; SameSite=Strict; Path=/
 ```
 `__Host-` requires Secure, `Path=/` and **no Domain**, which blocks subdomain cookie injection and fixation. Use `SameSite=Lax` if top-level cross-site navigation needs the session (e.g. links from email). Never `SameSite=None` without Secure, and don't rely on browser defaults. For a refresh-token cookie with a narrow path, use `__Secure-` with `Path=/auth/refresh` (`__Host-` forbids a non-root path).
+
+**Limits of the prefix.** The browser enforces `__Host-`, but some servers read cookie names more loosely (spaces or special characters around the name, old `$Version` syntax), so a sibling subdomain can still plant a cookie that the server takes for the real one. Refuse a request that carries the session cookie twice; sign CSRF cookies and bind them to the session; put user content and customer sites on **another registrable domain**, not on a subdomain.
 ```js
 // Express - FIXED
 app.use(session({ name: '__Host-sid', secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false,
@@ -309,14 +339,15 @@ An API that accepts both a session cookie and a bearer token has two front doors
 - **Wrong recipient:** a genuine assertion for another app of the same company is accepted because `Audience`, `Recipient` and `Destination` are not compared.
 - **Replay and unasked logins:** the same document works twice, or a login that nobody started is accepted (`InResponseTo` not compared with a stored request), which logs a victim into the attacker's account.
 - **Parser tricks:** a comment inside the name (`admin@corp.example<!-- -->.evil.example`) is read differently by two parsers; DTDs lead to XXE.
+- **Failed preparation counts as success:** the step that brings the XML into its standard form (canonicalisation) fails and returns nothing; the check then compares the digest of an empty text, which the attacker can supply. Any XML the IdP ever signed (metadata, an error answer) can serve as the source of the signature.
 - **Wrong company:** with several customers, customer A's IdP confirms an address that belongs to customer B.
 - **`RelayState`** used as a redirect target without a check (open redirect).
 
-**Indicators.** The SAML line in "Grep first". Read the library settings: are signed assertions required, is the audience set, is the request ID compared? Any option that skips a check (`strict: false`, `audience: false`, `skip_conditions`, `skip_audience`, `validateInResponseTo` set to never; names differ per library and version, verify) is a candidate. Hand-written XML checks are a finding by themselves.
+**Indicators.** The SAML line in "Grep first". Read the library settings: are signed assertions required, is the audience set, is the request ID compared? Any option that skips a check (`strict: false`, `audience: false`, `skip_conditions`, `skip_audience`, `validateInResponseTo` set to never; names differ per library and version, verify) is a candidate. Hand-written XML checks are a finding by themselves. Compare library versions with the advisories: ruby-saml 1.18.0 or later (CVE-2025-25291, CVE-2025-66567, CVE-2025-66568), xmlseclibs 3.1.4 or later (CVE-2025-66578). In code that calls such a library: is an error or an empty result of the canonicalisation treated as "refused", and do signature check and data reading use the **same** parsed document?
 
 **Fix.** A maintained SAML library in strict mode: signed assertion **required**, the algorithm and the IdP certificate from your configuration and never from the message; `Issuer`, `Audience`, `Recipient`, `Destination`, `NotBefore` and `NotOnOrAfter` checked with a few minutes of tolerance; `InResponseTo` equal to a request stored in this browser's session and used once; assertion ID remembered until it expires. Each customer has its own IdP configuration, and an IdP may only name accounts of its own customer. `RelayState` goes through the redirect check. New session ID after login (§8). **Test:** start from a genuine response made by a test IdP: without a signature, with a changed name, for another audience, expired, sent twice, and from customer A's IdP for customer B's user → no session each time. Playbook: fix-playbooks-code.md §77.
 
-## 11. Session content: puzzling, parallel sessions, "remember me" (CWE-841, CWE-613, CWE-522)
+## 11. Session content: puzzling, parallel sessions, "remember me" (CWE-841, CWE-1463, CWE-1464, CWE-522)
 
 **Session puzzling (variable overloading).** Two flows use the same session field with different meanings. Example: "forgot password" stores `session.user = <typed address>` to remember who asked; the account page treats `session.user` as "logged in". The tester starts a reset for the victim and then simply opens the account page. The same happens with `session.verified`, `session.step` or `session.role`. **How to check:** use the session line in "Grep first", make a table *field → who writes it, in which flow → who trusts it*, and look for a field that is written before login and believed after it. **Fix:** one login function is the only writer of the login fields; each flow keeps its state under its own name (`session.reset = {...}`), with an expiry, and deletes it at the end; new session at login. **Test:** start reset, sign-up or MFA for B without finishing it, then call a protected address → 401.
 
@@ -344,6 +375,20 @@ Ask for each role: **whom can it create, invite, change and remove, and with whi
 
 **Indicators.** The passkey line in "Grep first": `expectedOrigin` built from a header, `requireUserVerification: false`, `acr_values` or `max_age` in the request without `acr` or `auth_time` in the callback. **Test:** the same signed answer twice; an answer for another origin; B's credential for A's login; an ID token without the requested `acr` or with an old `auth_time` → refused. Playbooks: fix-playbooks-code.md §17, §51.
 
+## 14. Company logins: domains and directory sync (SCIM) (CWE-290, CWE-862, CWE-639, CWE-266)
+
+**A customer claims a domain that is not theirs.** An admin of customer A enters `corp-b.example` as their login domain and connects an identity provider they control. That provider then confirms `ceo@corp-b.example`, and the app opens the existing account. Also look for: the domain is edited **after** it was verified and the "verified" mark stays; verify and edit at the same moment; two customers with the same domain; public mail domains (`gmail.com`); "everyone with this domain joins automatically".
+
+**Fix.** Proof by a DNS TXT record with a random value, stored together with the **exact** domain text; one owner per domain (unique index); any change resets the proof, and check and update happen in one statement; public mail domains blocked; proof repeated from time to time. An identity provider may name only addresses in the proven domains of its own customer. An existing account is linked only after such proof or after a login to that account (§5b). **Test:** claim without the TXT record, change the domain after verification, claim a domain another customer has → refused; A's provider names a user of B → no session.
+
+**Directory sync (SCIM).** The customer's directory creates, changes and removes users through your `/scim` API with a long-lived token. What goes wrong:
+- `externalId` or `userName` from the request is used as your **own** user ID or matched against existing accounts: the value `1`, or a foreign address, takes over that account.
+- The customer comes from the path (`/scim/{tenant}/Users`) and not from the token: A's token edits B's users.
+- A group name from the directory gives admin or owner rights.
+- `active: false` or `DELETE` only sets a mark: sessions, refresh tokens, API keys and share links keep working (§12). `PATCH` with `op`/`path` goes around the field list (access-control-and-apis.md §4).
+
+**Fix.** One token per connection, stored hashed, replaceable, and it alone decides the customer. Keep `(connection, externalId)` in a table of its own. Never take over an existing user by address unless the domain is proven. Privileged roles only through a mapping that an owner of the customer confirmed. Removal ends every credential in the same step. **Test:** A's token on B's path → 403 or 404; `externalId` equal to an existing user's ID → a new, separate user; `active: false` → the old session and API key answer 401. **Indicators.** The two §14 lines in "Grep first".
+
 ---
 
 ## Checklist
@@ -369,3 +414,7 @@ Ask for each role: **whom can it create, invite, change and remove, and with whi
 - [ ] No session field is written before login and trusted after it; users can see and end their sessions; "remember me" uses a random, hashed, rotating token
 - [ ] Nobody creates or invites above their own role or outside their tenant; suspending an account ends sessions, tokens, keys and integrations; access by mail domain only after verification with a strict address format
 - [ ] Passkey origin, RP ID, challenge and user verification checked on the server; requested `acr`/`max_age` confirmed in the ID token
+- [ ] Push approval needs a number and has a prompt limit; weaker fallbacks are decided by the server per account and announced
+- [ ] Encrypted tokens hold a verified signed token; algorithms, `p2c` and unpacked size limited; DPoP checks every field
+- [ ] The person who finishes an OAuth flow is the one who started it; connector, issuer and tenant compared with the stored start; only known tenants accepted; keys cached per issuer and `kid`
+- [ ] SSO domains proven by DNS, one owner each, proof reset on change; SCIM token bound to one customer, `externalId` kept apart from own IDs, removal ends sessions and keys

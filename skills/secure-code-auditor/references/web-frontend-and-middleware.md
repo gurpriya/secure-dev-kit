@@ -1,6 +1,6 @@
 # Web frontend, middleware and edge
 
-**Load when:** the target renders HTML (server templates or SPA), sets HTTP headers or cookies, sits behind a CDN, reverse proxy or load balancer, accepts file uploads or file paths, handles money or limited resources (races), uses cryptography, or when reviewing error handling and logging. Pair it with access-control-and-apis.md and authn-sessions-tokens.md.
+**Load when:** the target renders HTML (server templates or SPA), sets HTTP headers or cookies, sits behind a CDN, reverse proxy or load balancer (also when the repo only holds nginx, Apache, Envoy or HAProxy configuration), accepts file uploads or file paths, handles money or limited resources (races), uses cryptography, or when reviewing error handling and logging. Pair it with access-control-and-apis.md and authn-sessions-tokens.md.
 
 ## Grep first (run from the repo root; confirm each hit in the section named)
 ```bash
@@ -17,7 +17,7 @@ rg -n -i -e '(secure|httponly)["\x27]?\s*[=:]\s*[^,\n]*(env|debug|prod|config|se
 rg -n "addEventListener\(['\"]message|postMessage\(.*['\"]\*['\"]" .                                         # §8
 rg -n 'sendFile\(|send_file\(|res\.download\(|os\.path\.join\(.*request|filepath\.Join\(.*r\.|extractall\(|ZipInputStream|AdmZip|unzipper' .   # §10
 rg -n '_\.(merge|defaultsDeep|set)\(|[$]\.extend\( *true|deepmerge|deep-extend|Object\.assign\(\w+, *req\.' .  # §14a
-rg -n 'puppeteer|playwright|wkhtmltopdf|weasyprint|pdfkit|html-pdf' .                                         # §1 PDF renderers
+rg -n -i 'puppeteer|playwright|wkhtmltopdf|weasyprint|pdfkit|html-pdf|dompdf|mpdf|tcpdf|snappy|wicked_pdf|pdfcrowd|gotenberg' .   # §1 PDF renderers: who sets the HTML, and who sets the options?
 rg -n 'csv\.writer|fputcsv|json2csv|unparse\(|CSVPrinter|exceljs|openpyxl' .                                  # §14b
 rg -n 'ECB|Math\.random\(|verify *= *False|rejectUnauthorized: *false|InsecureSkipVerify: *true|createCipher\(' .   # §15
 rg -n 'except *(Exception)?:\s*(pass|return True)|catch *\([^)]*\) *\{\s*\}|DEBUG *= *True|stack: *err\.stack|res\.(send|json)\(err\)' .   # §16
@@ -41,6 +41,19 @@ rg -n -i -e 'allowedHosts["\x27]?\s*[:=]\s*(true|\[?\s*["\x27]all)|disableHostCh
 rg -n -e '\.normalize\(\s*["\x27]NF|unicodedata\.normalize|Normalizer\.normalize|NormalizationForm|norm\.NFK?[CD]|unicode_normalize|Normalizer::normalize' -e '(?i)(e?mail|user_?name|login)\w*\)?\.?(to_?lower|to_?upper|casefold|downcase|upcase)' -e '(?i)(strtolower|strtoupper|ToLower|ToUpper|lower|upper)\([^)\n]*(mail|user_?name|login)' .   # §27 conversion: before or after the check? same rule as the database?
 rg -n -i -e 'launchdarkly|unleash|flagsmith|growthbook|configcat|openfeature|feature_?(flag|toggle|gate)s?\b|is_?(feature_?)?enabled\(|[?&"\x27]ff_' -g '!*.md' -g '!*lock*' .   # §28 flags: which one guards a login, permission, limit or payment?
 rg -n -e 'WebAssembly\.|wasm-bindgen|wasm-unsafe-eval|wasmtime|wasmer|wasmedge|wazero|EM_ASM|\.wasm\b|WASI' -g '!*.md' -g '!*lock*' .   # §29 WebAssembly
+rg -n -e '<(svelte:element|component)\b' -e '\bconst\s+(Tag|Component|As|Element)\s*=\s*[^"\x27\n]*\b(props|params|query|data|searchParams)\b' -e '\{\.\.\.\s*\w*(user|data|attrs|query|params)\w*' -g '!*.md' -g '!*lock*' .   # §1 tag name, component or attribute names taken from data
+rg -n -U -e 'createPolicy\([^)]*\{[^}]*createHTML:\s*\(?\w+(\s*:\s*\w+)?\)?\s*=>\s*\w+\s*[,}]' -g '!*.md' .   # §2 Trusted Types policy that returns its input unchanged
+rg -n -i -e '\bsharp\(|MagickImage|MiniMagick|Imagick|wand\.image|Image\.open\(|ImageResponse|satori|resvg|rsvg|ghostscript|exiftool|ffmpeg' -g '!*.md' -g '!*lock*' .   # §10 image, video and document decoders: which formats, which size limits, which version?
+rg -n -e 'proxy_pass\s+[^;]*\$(uri|document_uri)\b' -e '(return|rewrite|add_header|proxy_set_header)\s[^;]*\$(uri|document_uri)\b' -e 'proxy_pass\s+[^;]*\$([1-9]|\w*(path|rest|tail)\w*)\b' -g '!*.md' .   # §11 nginx: decoded path copied into an upstream request, redirect or header
+rg -n -i -e 'proxy_set_header\s+(Upgrade\s+\$http_upgrade|Connection\s+\$http_connection)' -e 'SSLEngine\s+optional' -e '\bh2c\b' -g '!*.md' -g '!*lock*' .   # §11 the client's own Upgrade header sent on; back ends that speak h2c
+rg -n -i -e '^\s*ProxyRequests\s+On' -e 'allow_connect"?\s*:\s*true' -e 'dynamic_forward_proxy|connect_matcher' -e '^\s*http_access\s+allow\s+all' -g '!*.md' .   # §11 proxy that relays to any destination
+rg -n -U -e 'location\s+(\^~\s+)?/[^\s{]*[^/\s{]\s*\{[^}]*\balias\s+[^;]*/;' -e 'RewriteRule\s+\S+\s+"?(/|%\{DOCUMENT_ROOT\})\S*\$[0-9]' -g '!*.md' .   # §11 nginx alias without matching slashes; Apache rewrite that builds a file path from the address
+rg -n -e 'drop_invalid_header_fields|desync_mitigation_mode|resource\s+"aws_(lb|alb)"' -g '*.tf' .   # §11 AWS load balancer without the two settings = finding candidate
+rg -n -e '["\x27]use cache' -e '\b(unstable_cache|cachedEventHandler|defineCachedEventHandler|cachedFunction|defineCachedFunction)\(' -e '\b(swr|isr)\s*:' -g '!*.md' -g '!*lock*' .   # §12 framework caches: is every input (user, tenant, locale, draft) in the key?
+rg -n -i -e '(Math\.(round|floor|ceil)|toFixed|\bround|parseFloat|float)\(.{0,60}(amount|price|total|rate|fee|cent)' -e '(amount|price|total|fee)\w*\s*\*\s*100\b' -g '!*.md' -g '!*test*' .   # §14 rounding of money
+rg -n -i -e '(seen|used|processed|unique|exists|has|dedup)\w*\W{0,12}[^\n]{0,30}\b(signature|sig)\b' -e 'node-forge' -g '!*.md' .   # §15 signature used as a unique ID; hand-made or pure-JavaScript signature checks
+rg -n -i -e 'ml_?-?(kem|dsa)|kyber|dilithium|RSA-OAEP|createECDH|generateKeyPair' -g '!*.md' -g '!*lock*' .   # §15 public-key use: inventory for the post-quantum change (information, not a finding)
+rg -n -U -i -e '(is_?|has_?)(installed|configured|initiali[sz]ed|set_?up|locked|enabled|admin)\w*\b[^\n]{0,80}catch' -e 'catch[^{\n]*\{\s*return\s+(false|null)' -e 'except[^\n]*:\s*\n\s*return\s+(False|None)' -g '!*.md' .   # §16 an error read as "no": keep only hits where "no" opens something (setup page, unlock)
 ```
 
 Labels: A05:2025 Injection incl. XSS (A03:2021); A02:2025 Misconfiguration (A05:2021); A01:2025 for CORS, open redirect and path traversal; A04:2025 Crypto (A02:2021); A06 Insecure Design (races); A08 Integrity (SRI); A09 Logging and Alerting; **A10:2025 Mishandling of Exceptional Conditions** (new). CWE-79, 352 (#3 in 2025), 22, 601, 434, 444, 942, 1021, 362/367, 327/329/330/338, 209, 117, 532, 636, 703/754/755. ASVS `v5.0.0`: V1, V3, V5, V11, V12, V16.
@@ -90,25 +103,31 @@ Markdown renderers: disable raw HTML (`html: false` in markdown-it; `sanitize` o
 
 **Server-side HTML in emails and PDFs.** User fields interpolated into HTML email templates (unescaped `{{{name}}}`, `|safe`) enable phishing content and, in webmail that renders it, XSS. HTML-to-PDF/image renderers (headless Chrome/Puppeteer/Playwright, wkhtmltopdf, WeasyPrint, Prince) execute or fetch whatever the HTML says. Attacker steps: 1) put `<iframe src="file:///etc/passwd">`, `<img src="http://169.254.169.254/latest/meta-data/">` or `<script>fetch('http://internal/')...</script>` in an invoice note or profile name; 2) trigger "Download PDF"; 3) read the local file or metadata in the rendered PDF. Fix: escape template variables (auto-escaping engines, no triple-stash); render PDFs from escaped templates with JavaScript disabled, no `file://`, network access blocked or limited to an allowlist (request interception in Puppeteer/Playwright; `--disable-local-file-access`-style options in wkhtmltopdf, verify per tool), in a sandboxed container without cloud credentials (SSRF rules in access-control-and-apis.md §8).
 
+**Options of the PDF renderer.** Command flags, header and footer addresses, page size or `<meta>` options that come from the request let a user switch local files or the network back on. Options are constants in your code. The library's fetch hook refuses `file:` and private addresses (WeasyPrint `url_fetcher`, Dompdf remote access off; verify the name for your version). **Test:** an invoice note with an `<img>` to a local test server → the server receives no request.
+
+**Tag, attribute or component names from data (CWE-79).** Escaping protects text, not structure. If a stored value picks the tag (`<Tag>` in JSX, `<component :is>`, `<svelte:element>`) or a whole object is spread into an element (`<div {...block.attrs}>`), the user can choose `script` or `iframe`, or add an event handler or `dangerouslySetInnerHTML`. Fix: a fixed map from allowed names to tags (`{ h2: "h2", p: "p" }[name] ?? "p"`), single named props in place of the spread, URL props through the scheme check above. The same check covers prefetching link components: some frameworks load the target without a click. **Test:** a block with tag `iframe` and attribute `onclick` renders as the default tag without the attribute.
+
 ## 2. Content Security Policy (strict) and Trusted Types
 
 **Exploit avoided.** CSP limits what injected markup can execute. Allowlist-based CSPs (`script-src 'self' cdn.example.com`) are usually bypassable through JSONP or old Angular on allowed hosts. `'unsafe-inline'` voids the protection.
 
 **Recommended (OWASP), sent as a header:**
 ```
-Content-Security-Policy: script-src 'nonce-{RANDOM}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; report-uri https://example.com/csp-reports; report-to csp
+Content-Security-Policy: script-src 'nonce-{RANDOM}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; report-uri https://example.com/csp-reports; report-to csp
 Reporting-Endpoints: csp="https://example.com/csp-reports"
 ```
 Add `require-trusted-types-for 'script'` once the app is Trusted-Types-clean (roll it out in Report-Only first). For old browsers you may append `https: 'unsafe-inline'` to `script-src`: browsers that support nonces/`'strict-dynamic'` ignore both, so this is not the `'unsafe-inline'` finding below.
 Hash-based variant for static pages: `script-src 'sha256-...' 'strict-dynamic'`. Rules:
 - The nonce is ≥128 bits from a CSPRNG and **fresh per response**. A static or cached nonce is a finding.
-- `frame-ancestors` is ignored in `<meta>` and does not fall back to `default-src`.
+- A page that contains a nonce is sent with `Cache-Control: no-store`. A copy from a CDN, the server cache or the browser's disk cache brings an old, known nonce back.
+- `'strict-dynamic'` also trusts scripts that a trusted script inserts. Libraries that take `<script>` out of an HTML string and run it (jQuery `.html()`, `.append()`) therefore undo the policy: pair it with Trusted Types and do not pass user HTML to them.
+- `form-action`, `base-uri` and `frame-ancestors` do **not** fall back to `default-src`: name each one. `frame-ancestors` is ignored in `<meta>`.
 - Send `report-uri` alongside `report-to` for older browsers (`report-uri` is deprecated). Roll out with `Content-Security-Policy-Report-Only` first.
-- **Trusted Types** (`require-trusted-types-for 'script'`) makes DOM sinks reject plain strings. Shipped in Chromium since 83; Safari and Firefox support arrived later (verify current versions and Baseline status before relying on it for non-Chromium users). Create policies centrally (`trustedTypes.createPolicy('default', { createHTML: s => DOMPurify.sanitize(s) })`).
+- **Trusted Types** (`require-trusted-types-for 'script'`) makes DOM sinks reject plain strings. Supported in the current versions of all major browsers since February 2026 (MDN Baseline "newly available"); older browsers ignore it, so it stays a second layer. Create policies centrally (`trustedTypes.createPolicy('default', { createHTML: s => DOMPurify.sanitize(s) })`). A policy that returns its input (`createHTML: s => s`) switches the protection off for everything that passes through it, and as the `default` policy for the whole page: that is a finding. So is a policy left in Report-Only for good.
 
-**Indicators.** `'unsafe-inline'` (without a nonce/hash) or `'unsafe-eval'` in `script-src`; `*`, `data:` or `https:` in `script-src`; no `object-src`/`base-uri`; CSP only in `<meta>`; a nonce constant in config; no CSP at all on an app with user content.
+**Indicators.** `'unsafe-inline'` (without a nonce/hash) or `'unsafe-eval'` in `script-src`; `*`, `data:` or `https:` in `script-src`; no `object-src`/`base-uri`/`form-action`; CSP only in `<meta>`; a nonce constant in config; no CSP at all on an app with user content.
 
-## 3. CSRF (CWE-352, #3 in CWE Top 25 2025)
+## 3. CSRF (CWE-352)
 
 **Exploit.** A cross-site form or `fetch` with cookies triggers state changes (email change, transfer, admin action). GET endpoints that change state are exploitable even under `SameSite=Lax`. Login CSRF logs the victim into the attacker's account. XSS defeats every CSRF control.
 
@@ -183,6 +202,8 @@ Indicators: no Helmet or equivalent middleware (`helmet()`, Django `SecurityMidd
 
 **Exploit.** The attacker frames a sensitive page (settings, payments, OAuth consent) under a decoy UI and tricks the user into clicking. **Fix:** `Content-Security-Policy: frame-ancestors 'none'` (or `'self'`/an explicit list) plus `X-Frame-Options: DENY`. JS frame-busting is not a control.
 
+**DoubleClickjacking: framing rules do not help.** The attacker's page asks for a double click. The first click closes a small window on top, the second lands on your real page underneath, for example on "Allow". Nothing is framed, so `frame-ancestors`, `X-Frame-Options` and `SameSite` do not apply. **Look for** pages where one click does something sensitive: OAuth consent, payment approval, granting rights, deleting, switching off a protection. **Fix:** keep the button disabled until the page itself has seen a pointer movement or key press, or ask for the password, a passkey or a typed confirmation. **Test:** load the page and click at once without moving the pointer → nothing happens.
+
 ## 7. Open redirects (CWE-601)
 
 **Exploit.** `/login?next=https://evil.com` makes phishing look legitimate and chains into OAuth code or token theft (see authn-sessions-tokens.md). Bypasses: `//evil.com`, `/\evil.com`, `https:evil.com`, `%2F%2Fevil.com`, `https://app.example.com@evil.com`, whitespace and control characters.
@@ -232,6 +253,8 @@ frame.contentWindow.postMessage({ type: 'ready' }, APP);                      //
 
 **Fix.** Allowlist extensions and check magic bytes. Generate random storage names. Store outside the webroot or in object storage. Cap size and count. Serve from a separate sandbox domain with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and a restrictive CSP. Re-encode images. Scan if required. Sandbox the parsers. When extracting archives, validate each entry's resolved path and cap the total uncompressed size and entry count.
 
+**Image, video and document decoders (CWE-434, CWE-409, CWE-78).** The decoder is native code that reads the attacker's bytes: a crafted file runs code or reads files on the server, and a small file that unpacks to a huge or extremely long picture uses up the memory. Check: which formats can reach it (the library's default list is long), limits set **before** decoding, version. Fix: allow only the formats you need (JPEG, PNG, WebP) by magic bytes; limit the pixel total **and** each side (sharp has `limitInputPixels`, which counts only the total; Pillow `MAX_IMAGE_PIXELS`); no SVG, PS, EPS or PDF from users. ImageMagick: a `policy.xml` that denies all coders and then allows those few, denies all delegates, and sets `width`, `height` and `area`. Decode in a separate process without network or credentials. Versions: sharp before 0.35.5 carries a librsvg flaw that can lead to code execution on glibc Linux (GHSA-wq5f-xc86-pv6w); the native library may come from the base image, not the lockfile, so check both. Services that turn an address or HTML into an image (`next/image`, `ImageResponse`, Satori) follow the same rules plus SSRF (access-control-and-apis.md §8). **Test:** an SVG renamed to `.png`, and a picture 1 pixel high and 60,000 wide → 400.
+
 **Decode first, then check, then use exactly that value.** A check on the raw text is worthless when a later step decodes it: `..%2f`, `%252e%252e/`, full-width dots or a double slash pass the filter and become `../` afterwards. For paths: decode once, build the absolute path, check it against the allowed folder, open that same path. For URLs: parse once, check scheme and host of the parsed result, and request that same object, not the original string. Refuse input that still contains an encoded separator after decoding.
 
 **Zip slip exploit.** 1) Build an archive whose entry is named `../../../app/views/index.ejs` (or an absolute path, or a symlink entry pointing at `/etc` followed by a file written "inside" it). 2) Upload it to any import/theme/plugin/backup feature. 3) The extractor writes outside the target directory: overwritten templates or code give RCE, overwritten `authorized_keys`/cron give a shell. `tarfile.extractall()` without a filter, `ZipFile.extractall` in old Pythons, Java `ZipInputStream` + `new File(dest, entry.getName())`, Go `filepath.Join(dest, f.Name)`, Node `adm-zip`/`unzipper` with unchecked names.
@@ -240,7 +263,8 @@ import tarfile, zipfile
 from pathlib import Path
 dest = Path(dest_dir).resolve()
 with tarfile.open(path) as tf:
-    tf.extractall(dest, filter="data")        # Python 3.12+ (backported to 3.8.17+/3.9.17+/3.10.12+/3.11.4+): blocks ../, absolute, links outside, devices
+    if any(not (m.isfile() or m.isdir()) for m in tf.getmembers()): raise ValueError("links not accepted")
+    tf.extractall(dest, filter="data")        # needed, not enough: Python 3.12+ (backported to 3.8.17+/3.9.17+/3.10.12+/3.11.4+)
 with zipfile.ZipFile(path) as zf:
     total = 0
     for info in zf.infolist():
@@ -254,6 +278,7 @@ with zipfile.ZipFile(path) as zf:
 Path target = dest.resolve(entry.getName()).normalize();
 if (!target.startsWith(dest)) throw new IOException("zip slip");   // dest = Paths.get(dir).toRealPath()
 ```
+`filter="data"` stops the simple cases (`../`, absolute paths, devices), but Python's own documentation says no filter blocks everything, and crafted links got past it in 2025 and 2026. For archives from outside also refuse every link, extract into a new empty folder, use `extractall` and not `extract`, cap size and count, and keep Python patched.
 
 **Path traversal exploit.** `?file=../../../../etc/passwd`, encoded (`%2e%2e%2f`), double-encoded (`%252e`), `..\` on Windows, absolute paths (`/etc/passwd`, `C:\`), null bytes in older runtimes. Note that `os.path.join(base, "/etc/passwd")` and `path.join`/`Path.resolve` with absolute inputs discard the base.
 
@@ -282,7 +307,37 @@ Better still, map IDs to files and never accept paths. Go 1.24+ has `os.Root` fo
 
 **Fix.** Use **HTTP/2 end-to-end** to the origin (no downgrade). If you must downgrade, reject CR/LF in headers, colons in header names and spaces in methods. The front end normalizes ambiguous requests; the back end rejects ambiguity (both CL and TE, duplicate CL, malformed chunking) and closes the connection. Never assume a request has no body. Close connections on server errors. Keep proxy and server versions patched. Mostly infrastructure: report it with a "verify with deployment config" note when only code is available.
 
+**More to check here.**
+- **Bodies nobody expects.** Refuse a body on GET, HEAD and OPTIONS at the edge and allow only the methods you use. A handler that answers without reading the body leaves it on the connection, where it is read as the next request: read it or close the connection.
+- **AWS ALB:** `drop_invalid_header_fields = true` (default `false`) and `desync_mitigation_mode = "strictest"` (default `defensive`; test old clients first).
+- **Chunk parsing.** Parsers that accept a bare line feed or odd chunk extensions disagree with stricter neighbours. Fixed in h11 0.16.0 (CVE-2025-43859), aiohttp 3.10.11 (CVE-2024-52304), Ktor 3.1.1 (CVE-2025-29904), Apache Traffic Server 9.2.10 and 10.0.5 (CVE-2024-53868), and in Go `net/http` (CVE-2025-22871, see the Go release notes). New ones appear every year: compare each HTTP server and proxy with its current advisories.
+- **HTTP/2 stream resets (DoS).** Clients open and cancel streams faster than the server stops working on them (CVE-2023-44487), or provoke the server into resetting them (CVE-2025-8671). Fix: patched server, a cap on resets and streams per connection.
+- CDN and load-balancer settings that live in a web console are not in the repo: ask for them, and report `likely` until you have seen them.
+
 **Hop-by-hop header trust at gateways.** A client can list any header name in `Connection:` (`Connection: close, X-Forwarded-For`, `Connection: X-Authenticated-User`); a compliant proxy then deletes that header before forwarding. If the back end treats a missing header as "trusted internal caller", or the header carried the identity or client address the gateway added, the client has removed a security control. Back ends must fail closed when an expected gateway header is absent, and gateways should refuse `Connection` values that name headers they rely on. More on gateway and service trust: access-control-and-apis.md §14.
+
+### 11a. Proxy and web-server configuration (nginx, Apache, Envoy, HAProxy; CWE-93, CWE-441, CWE-22)
+
+Read every proxy file in the repo, also templates in Helm charts, Dockerfiles and Terraform. nginx variants (OpenResty, Tengine) behave the same.
+
+**Decoded path sent on (request splitting, high).** nginx decodes the path into `$uri` and `$document_uri`. With `proxy_pass http://app$uri;` an encoded line break in the address becomes a real one in the upstream request: the attacker adds headers or a whole second request that no edge rule has seen. In `return 302 https://example.com$uri;` or `add_header` it adds a response header (§20). Captures (`$1`, named groups) do the same when their pattern allows whitespace, as `.*` does. Fix: `proxy_pass http://app;` without a path, or `$request_uri` (not decoded); captures like `[^\s]+` in place of `.*`; HTTP/2 to the origin (`proxy_http_version 2`, nginx 1.29.4 or later).
+
+**`Upgrade` sent on blindly (h2c smuggling, high).** If the edge passes the client's `Upgrade` header to a back end that speaks HTTP/2 without TLS (h2c), the back end switches protocol and the edge only relays bytes: its path rules, login check and logging no longer apply. The common WebSocket snippet (`proxy_set_header Upgrade $http_upgrade;`) is a finding on a general `location /` or when the back end accepts h2c. Fix: only on the WebSocket route, only for the value `websocket`, and h2c off in the back end:
+```nginx
+map $http_upgrade $ws_upgrade    { default ""; websocket websocket; }
+map $http_upgrade $ws_connection { default ""; websocket upgrade; }
+location = /ws { proxy_http_version 1.1; proxy_set_header Upgrade $ws_upgrade; proxy_set_header Connection $ws_connection; proxy_pass http://app; }
+```
+Apache `SSLEngine optional` (upgrade to TLS inside a plain connection) lets someone on the network shift the answers of an HTTPS session: remove it; Apache 2.4.64 dropped the feature (CVE-2025-49812).
+
+**Open proxy and `CONNECT` (medium).** A proxy that relays to any destination opens the internal network, and over HTTP/2 one connection carries many tunnels. Signs: Apache `ProxyRequests On`, Envoy `allow_connect: true` or a dynamic forward proxy with `domains: ["*"]`, Squid `http_access allow all`. A reverse proxy needs none of them. Fix: off, or a list of allowed hosts **and** ports, a login, private ranges blocked (access-control-and-apis.md §8). Apache's `AllowCONNECT` limits ports only.
+
+**Rule and file do not match (high).**
+- nginx `location /static { alias /srv/app/static/; }`: `/static../config.py` leaves the folder by one level. Both end with a slash, or neither does.
+- Apache `RewriteRule` that builds a file path from the address (`RewriteRule ^/u/(.*) /data/$1`): encoded characters reach files outside the intended folder or show source code. Apache 2.4.60 fixed a group of these (CVE-2024-38472 to 38477, CVE-2024-39573). Use the newest release, a fixed prefix folder, and a pattern that admits only expected characters.
+- A `location`, `<Location>` or `<Files>` rule used as the login check: the application may read the path differently (encoded slash, backslash, `//`, encoded line break, case). The check belongs in the handler (access-control-and-apis.md §14).
+
+**Test** (local copy of the real configuration): `curl --path-as-is` with `/static../`, `/x%0d%0aX-Check:%201`, and `Upgrade: h2c` on a normal page → 400 or 404, no `X-Check` in the back end's log, never `101`; `curl -x http://localhost:PORT http://127.0.0.1/` is refused. `nginx -T` prints the complete nginx configuration with all included files; `apachectl -S` lists the Apache virtual hosts. The nginx example above was not run here: try it with your version.
 
 ## 12. Cache poisoning and web cache deception
 
@@ -292,9 +347,11 @@ Better still, map IDs to files and never accept paths. Go 1.24+ has `os.Root` fo
 
 **APIs.** JSON APIs are cached too: a CDN rule such as "cache `/api/*` for 60 s", a framework cache decorator on a handler whose output depends on the caller, or a shared cache that ignores the `Authorization` header in its key will serve one user's response to the next. For every row in the API inventory table (access-control-and-apis.md §1a) that needs authentication, the response must carry `Cache-Control: no-store` (or `private`), and any server-side cache key must include the user or tenant. Proof: request the same URL as user A and then as user B through the cache; B never gets A's body. Fix: playbook §59, recipe 20.
 
+**Caches inside the framework (high).** `'use cache'`, `unstable_cache`, `cachedEventHandler`, route rules such as `swr` and `isr`, and home-made memo or Redis caches store the **result of a function**. If that function, or one it calls, reads a cookie, header, session, tenant, locale or preview flag that is not part of the key, the next visitor gets the previous visitor's data. For each hit list what the function reads and compare it with the key. Fix: put every input into the key; personal data only in a per-request or per-user cache; error answers and preview content are never stored. Frameworks have had this bug themselves: Next.js fixed several in September and November 2026, and Nuxt from 4.4.0 could store one user's `_payload.json` for others (fixed in 4.5.1; **also empty the CDN cache**, the update does not remove stored copies). Versions: lang-javascript-typescript.md. **Test:** the same page as A, as B and without login, and once with preview on and then off → nothing of the earlier visitor.
+
 ## 13. Host header attacks
 
-**Exploit.** Password-reset link poisoning, cache poisoning, routing to internal vhosts, and SSRF-like access via absolute-URI requests. **Indicators.** `req.headers.host`, `request.get_host()`, `$_SERVER['HTTP_HOST']`, `X-Forwarded-Host` used to build URLs; `ALLOWED_HOSTS = ['*']`; framework `trust proxy` set to `true` for all hops. **Fix:** a configured canonical base URL, a Host allowlist (Django `ALLOWED_HOSTS`, ASP.NET `AllowedHosts`), and trusting forwarded headers only from known proxy IPs.
+**Exploit.** Password-reset link poisoning, cache poisoning, routing to internal vhosts, and SSRF-like access via absolute-URI requests. **Indicators.** `req.headers.host`, `request.get_host()`, `$_SERVER['HTTP_HOST']`, `X-Forwarded-Host`, `X-Forwarded-Proto` or `X-Forwarded-Port` used to build URLs (an empty or odd value counts as invalid, not as "not set"); `ALLOWED_HOSTS = ['*']`; framework `trust proxy` set to `true` for all hops. **Fix:** a configured canonical base URL, a Host allowlist (Django `ALLOWED_HOSTS`, ASP.NET `AllowedHosts`), and trusting forwarded headers only from known proxy IPs.
 
 ## 14. Business logic and race conditions (CWE-362/367/841)
 
@@ -338,6 +395,10 @@ def refund(db, provider, payment_id, amount, request_key):
     return state
 ```
 
+**Races between different steps.** Not only "the same request twice". 1) An item is added to the basket while the payment for the old total is being confirmed. 2) The address is changed while the confirmation mail is being prepared: the code reads the address once and the token a second time, and B's token goes to A. 3) A record exists for a moment with an empty token, secret or role, and a request with an empty value matches it. 4) The session is marked as logged in one line before the "second factor missing" mark. Fix: freeze or version the order when payment starts and compare the version when it is confirmed; read all values that belong together in **one** query; insert complete rows in one transaction; refuse empty and `null` tokens before the lookup; set session fields together. **Test:** change the basket between "pay" and "confirm" → refused; look up a token with `""` and `null` → no match.
+
+**Rounding.** Many tiny conversions or partial refunds that each round in the customer's favour add up. Fix: whole minor units or a decimal type (never `float`), one rounding rule that goes against the requester, a minimum amount, and the last part takes the remainder, so that the parts always equal the whole. Some currencies have no or three decimals: do not multiply by 100 everywhere. **Test:** split 10.00 into three parts → the sum is 10.00; 1,000 conversions of the smallest amount give no gain.
+
 ## 14a. Prototype pollution and parameter pollution (CWE-1321, CWE-235)
 
 **Prototype pollution exploit (Node).** 1) Send `{"__proto__": {"isAdmin": true}}` or `{"constructor": {"prototype": {"isAdmin": true}}}` in JSON, or `?__proto__[isAdmin]=true` in a query string. 2) Middleware or a handler deep-merges it into an object (`_.merge`, `_.defaultsDeep`, `$.extend(true, ...)`, `deepmerge`, hand-rolled `merge(target, src)` loops, `set(obj, req.body.path, value)`). 3) `Object.prototype.isAdmin` is now `true` for **every** object in the process, so `if (user.isAdmin)` passes for everyone; other gadgets give RCE (polluted `shell`/`env`/`NODE_OPTIONS` reaching `child_process`, template-engine options such as EJS `outputFunctionName`/`escapeFunction`) or DoS. Client-side variants pollute from `location.hash`/query parsers into DOM-XSS gadgets.
@@ -378,6 +439,13 @@ rg -n "_\.(merge|mergeWith|defaultsDeep|set|setWith|zipObjectDeep)\(|[$]\.extend
 rg -n "ECB|Cipher\.getInstance\(\"AES\"\)|iv *= *(b?['\"]|bytes\(16\)|new byte\[16\])|Math\.random\(|random\.(random|randint)\(|new Random\(|verify *= *False|rejectUnauthorized: *false|InsecureSkipVerify: *true|TLSv1(\.1)?['\"]|SSLv3|createCipher\(" .
 ```
 
+**Signatures: small print.**
+- **A signature is not an ID.** Several valid encodings of one signature can exist, so "have I seen this signature?" lets a changed copy through. Remember the message ID or nonce.
+- **Verifiers with gaps.** Hand-written or pure-JavaScript checks miss range and padding tests, and then accept forged values. node-forge needs 1.4.3 or later (CVE-2026-33894, CVE-2026-33895, CVE-2026-125335). Java 17.0.2 and 18 before the April 2022 update accept an ECDSA signature made of zeros (CVE-2022-21449): check the runtime in the base image. Use the platform's crypto. **Test:** an all-zero and a one-bit-changed signature → refused.
+- **One ciphertext, two keys (key commitment).** AES-GCM and ChaCha20-Poly1305 do not prove **which** key was used. It matters when the code tries several keys, derives the key from a password, or stores the data key apart from the data. Fix: choose the key by a stored key ID, and store and check a key commitment, or use a library that does. The older Amazon S3 encryption clients are affected (AWS-2025-032: upgrade to the newest major version).
+
+**Post-quantum change: report as information, not as a vulnerability.** Traffic and files recorded today can be decrypted once large quantum computers exist, so RSA and elliptic-curve **encryption** of data that must stay secret for many years needs a plan (NIST IR 8547, October 2026; look up its current dates). Check: is there a list of where public-key crypto is used, is an algorithm name stored with each encrypted or signed record, and do columns fit larger keys and signatures? Recommend hybrid key exchange (X25519 with ML-KEM-768) for long-lived secrets. Never hand-written ML-KEM or ML-DSA: even libraries had faulty comparisons (wolfSSL CVE-2026-10097; Rust `ml-dsa` before 0.1.0-rc.4, CVE-2026-24850). Use a current library and tests with invalid inputs.
+
 ## 16. Error handling and logging (A10:2025 + A09:2025)
 
 **A10 exploits.** **Fail-open:** an exception in an auth, permission, signature or license check falls into `catch` that returns allow or continues. A DB error mid-transfer with no rollback enables double-spend. Resources aren't released after an exception (DoS). Verbose errors (stack traces, SQL errors, file paths, framework versions) help SQLi and recon. Unchecked return values (`verify()` result ignored). Null dereference crashes.
@@ -398,6 +466,8 @@ rg -n "except *(Exception)?:\s*(pass|continue|return True)|except.*:\s*$|catch *
   ```
 - One global exception handler returns a generic message plus a correlation ID. No stack traces, SQL or internal paths in responses. Debug off in production.
 - Rate-limit and aggregate repeated errors; monitor error spikes.
+
+**An error read as "no" can open the setup page (high).** `isInstalled()`, `hasAdmin()`, `isLocked()` or `isConfigured()` asks the database, the database is overloaded, and `catch` returns `false`. The attacker causes that error with many connections; the application believes it is new, shows the installer on a live site and lets them create the first admin. Fix: three answers (yes, no, **unknown**), and unknown means 503. Setup also needs a secret given at deployment, and is switched off or removed once it is done. **Test:** stop the database and open the setup address → 503, not the form.
 
 **Logging (A09).**
 - Log (who, what, when, where, outcome): authentication success and failure, MFA events, access-control denials, input-validation failures, admin actions, privilege changes, deserialization and signature failures, rate-limit triggers.
@@ -483,7 +553,7 @@ A strict CSP stops injected scripts, not injected HTML or CSS. Testers then try 
 
 **Indicators.** The style line in "Grep first"; `.src`, `.href`, `.action` and `import(` set from the URL or stored text (sinks in §1).
 
-**Fix.** Escape HTML as in §1. Sanitizers: forbid `style`, `form`, `input`, `base`, `meta` and `link` for user content (`DOMPurify.sanitize(x, { FORBID_TAGS: ["style", "form"], FORBID_ATTR: ["style"] })`). Themes: accept a checked colour (`^#[0-9a-fA-F]{6}$`) or a name from a list, never free CSS. Resource addresses: a name looked up in your own list. CSP additions that help here: `form-action 'self'`, `base-uri 'none'`, `style-src` and `img-src` limited to known hosts. **Test:** a `<form>` and a `style` attribute in stored text are gone after rendering; a theme colour `red;} input{...` → 400; `?page=//evil.example` loads nothing foreign. Playbook: fix-playbooks-code.md §8.
+**Fix.** Escape HTML as in §1. Sanitizers: forbid `style`, `form`, `input`, `base`, `meta` and `link` for user content (`DOMPurify.sanitize(x, { FORBID_TAGS: ["style", "form"], FORBID_ATTR: ["style"] })`). Themes: accept a checked colour (`^#[0-9a-fA-F]{6}$`) or a name from a list, never free CSS. Resource addresses: a name looked up in your own list. CSP additions that help here: `form-action 'self'`, `base-uri 'none'`, `style-src` and `img-src` limited to known hosts. Their limits: `form-action 'self'` still allows a form that posts to your **own** addresses, and nothing in CSP stops `<meta http-equiv="refresh">` or a `<label for>` that moves a click to one of your buttons. So also strip `button`, `label`, `textarea`, `select` and the attributes `for`, `form` and `formaction`. **Test:** a `<form>` and a `style` attribute in stored text are gone after rendering; a theme colour `red;} input{...` → 400; `?page=//evil.example` loads nothing foreign. Playbook: fix-playbooks-code.md §8.
 
 ## 22. Client-side template injection and DOM clobbering (CWE-1336, CWE-79)
 
@@ -584,3 +654,7 @@ A `.wasm` file in the browser is public code, like JavaScript: anyone can read, 
 - [ ] User HTML cannot bring `style`, `form`, `base`, or plain `id`/`name`; no browser template is built from data; no JSONP or personal data in scripts
 - [ ] Values in API paths checked and encoded in the front end; service worker stores no personal answers; local services check `Host`
 - [ ] Unicode converted once, before the check; mails go to the stored address; security flags checked on the server and strict on failure; WebAssembly modules hold no secrets and run with limits
+- [ ] Proxy files read (§11a): no `$uri` or loose capture in `proxy_pass`, `return` or headers; `Upgrade` only for `websocket` on its route; no open proxy or `CONNECT`; `alias` slashes match; no body on GET/HEAD/OPTIONS
+- [ ] Framework caches keyed on every input; decoders limited to needed formats, with size limits and patched native libraries; PDF options are constants
+- [ ] Tag, attribute and component names from a fixed list; Trusted Types policies really clean; one-click sensitive pages resist DoubleClickjacking
+- [ ] An error in a state check never means "not installed" or "not locked"; related values read together; rounding rule fixed; signatures not used as IDs

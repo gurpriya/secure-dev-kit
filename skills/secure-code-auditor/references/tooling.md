@@ -54,7 +54,7 @@ Scanners are **optional accelerators**. The audit does not depend on them. Two t
 | PHP | `composer audit --locked --format=json` | Reads `composer.lock`; also flags abandoned packages |
 | Java | `osv-scanner` on `pom.xml`/`gradle.lockfile`; or OWASP Dependency-Check `dependency-check --scan . --format JSON --out raw/` | Dependency-Check needs an NVD API key for timely updates (verify) |
 
-**Reading SCA output**: for each CVE record package, installed version, fixed version, direct vs transitive, dev vs runtime, and **reachability**: is the vulnerable function or feature used? Grep the call sites, or use govulncheck. Severity follows the methodology rubric, not the advisory's CVSS alone. An unreachable critical CVE is usually Low/Info with "upgrade anyway" advice. For each finding, note PCI 6.3.3-style patch age if relevant. CVE scanners do **not** catch zero-day malicious versions, so also check install scripts, cooldown policy and lockfile hygiene (supply-chain-and-cicd.md).
+**Reading SCA output**: for each CVE record package, installed version, fixed version, direct vs transitive, dev vs runtime, and **reachability**: is the vulnerable function or feature used? Grep the call sites, or use govulncheck. Severity follows the methodology rubric, not the advisory's CVSS alone. An unreachable critical CVE is `low` with "upgrade anyway" advice (methodology: "Code nobody calls"). For each finding, note PCI 6.3.3-style patch age if relevant. CVE scanners do **not** catch zero-day malicious versions, so also check install scripts, cooldown policy and lockfile hygiene (supply-chain-and-cicd.md).
 
 ## Secrets
 

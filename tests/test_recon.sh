@@ -27,6 +27,12 @@ echo 'NS = "http://schemas.xmlsoap.org/soap/envelope/"' > "$R/services/claims/en
 printf 'on:\n  push:\n    paths: [x]\n' > "$R/.github/workflows/ci.yml"
 printf '{\n  "session_secret": "zq8Xw2LmP4vRt9Ka",\n  "name": "demo"\n}\n' > "$R/config/defaults.json"
 printf 'const apiKey = "zq8Xw2LmP4vRt9Kb";\n' > "$R/services/orders/tests/key.js"
+mkdir -p "$R/.claude/skills/secure-code-auditor" "$R/.claude/worktrees/w" "$R/deploy" "$R/contracts" "$R/ext"
+echo '{"hooks":{}}' > "$R/.claude/settings.json"
+echo 'app.get("/own-skill")' > "$R/.claude/skills/secure-code-auditor/x.js"
+echo 'app.get("/other-checkout")' > "$R/.claude/worktrees/w/x.js"
+echo 'bind 0.0.0.0' > "$R/deploy/redis.conf"; echo 'services: {}' > "$R/deploy/compose.yaml"
+echo 'contract A {}' > "$R/contracts/A.sol"; echo '{"manifest_version": 3}' > "$R/ext/manifest.json"
 printf '#!/bin/sh\ntouch "%s/EXECUTED"\n' "$T" > "$R/semgrep"; chmod +x "$R/semgrep"
 fail=0
 check() { if grep -qF -- "$2" "$1"; then :; else echo "FAIL [$1]: missing: $2"; fail=1; fi; }
@@ -48,6 +54,9 @@ run() {  # $1 = label, rest = env
   check "$out" 'services/claims/envelope.py'
   check "$out" '  - grpc'
   check "$out" 'config/defaults.json: 1'
+  check "$out" '.claude/settings.json'; check "$out" 'deploy/redis.conf'; check "$out" 'deploy/compose.yaml'
+  check "$out" 'NOT COVERED'; check "$out" 'contracts/A.sol'; check "$out" 'ext/manifest.json'
+  reject "$out" '/own-skill'; reject "$out" '/other-checkout'; reject "$out" '.claude/skills/secure-code-auditor/x.js'
   reject "$out" 'zq8Xw2LmP4vRt9K'; reject "$out" 'tests/key.js: 1'
   reject "$out" '/orders/26/'; reject "$out" 'only-in-a-test'; reject "$out" 'ci.yml:3'
   reject "$out" 'LARGE REPOSITORY'

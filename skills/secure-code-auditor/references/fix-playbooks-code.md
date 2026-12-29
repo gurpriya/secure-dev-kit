@@ -41,7 +41,7 @@ Conventions: **Effort** (same scale in every file of this skill): **S** = an hou
 | 15 | Mass assignment / over-posting | 915 | §15 | S–M | Check and correct columns users could set themselves |
 | 16 | Excessive data exposure | 213, 200 | §16 | M | Depends on what leaked: revoke tokens, notification decision |
 | 17 | Authentication bypass, missing auth on routes | 306, 287 | §17 | M | Review what the open routes did; rotate credentials they returned |
-| 18 | JWT problems | 347, 327, 613, 321 | §18 | S–M | Rotate the signing key, revoke forgeable tokens |
+| 18 | JWT problems | 347, 327, 1463, 321 | §18 | S–M | Rotate the signing key, revoke forgeable tokens |
 | 19 | Weak password hashing | 916, 328, 759 | §19 | M | Forced-reset decision if the table may have leaked |
 | 20 | Password reset and OTP weaknesses | 640, 307, 330 | §20 | M | Wipe outstanding tokens (production data) |
 | 21 | Session fixation, cookie flags | 384, 614, 1004, 1275 | §21 | S | Invalidate existing sessions (one forced logout) |
@@ -74,7 +74,7 @@ Conventions: **Effort** (same scale in every file of this skill): **S** = an hou
 | 48 | Unattended or triggered agent (email, webhook, cron) with powerful tools | 250, 345, 306 | §48 | M | Yes: product decision |
 | 49 | Model-called tool without its own authorization or argument checks | 862, 639, 20 | §49 | M | No |
 | 50 | Agent loop without step, time or cost limits on every path | 770, 400 | §50 | S | Set spend alerts at the provider |
-| 51 | OAuth 2.0 / OIDC flow flaws (redirect URI, state/PKCE, implicit flow, scopes, refresh tokens, device code) | 601, 352, 287, 613 | §51 | M | Yes: identity-provider settings |
+| 51 | OAuth 2.0 / OIDC flow flaws (redirect URI, state/PKCE, implicit flow, scopes, refresh tokens, device code) | 601, 352, 287, 1464 | §51 | M | Yes: identity-provider settings |
 | 52 | API keys: in URLs, stored unhashed, unscoped, never expiring, leaked to logs or client bundles | 522, 598, 208, 798 | §52 | M | Yes: customer key rotation |
 | 53 | Unbounded requests: page size, body size, bulk size, time limits | 770, 400 | §53 | S–M | No |
 | 54 | Business-flow abuse: skipped steps, coupon stacking, enumeration, scraping, automation | 841, 799, 837, 204 | §54 | M | Yes: product decision |
@@ -290,7 +290,7 @@ Effort is for the usual case; each section's last bullet gives the range and wha
 - **Prove it**: negative: a test that walks **every registered route** without credentials and expects 401/redirect, except the public allowlist (the test fails when someone adds an unlisted route); tampered/expired credentials → 401; header spoofing ignored. Positive: public routes stay public, logged-in flows work.
 - **Effort / risk of breakage**: M. Breaks: health checks, monitoring, webhooks, internal callers, public pages forgotten in the allowlist.
 
-### 18. JWT problems: `alg: none`, unpinned algorithm, no expiry, weak or hard-coded secret (CWE-347, CWE-327, CWE-613, CWE-321)
+### 18. JWT problems: `alg: none`, unpinned algorithm, no expiry, weak or hard-coded secret (CWE-347, CWE-327, CWE-1463, CWE-321)
 - **In plain words**: the login token is a signed note saying who you are. If the app does not check the signature properly, or the signing secret is guessable or sitting in the code, anyone can write their own note and be any user, including admin.
 - **Ask first**: which algorithm and key does the issuer (your own login service or the identity provider) sign with today, and what are the expected `iss` and `aud` values? No answer: read them from the issuer config in the repo or the provider's published metadata; never from a token's own header.
 - **Root-cause fix**: one verification function used everywhere that: uses a maintained library's **verify** call (never `decode`); **pins the algorithm list** server-side (e.g. only `RS256`/`ES256`, or only `HS256`); requires and checks `exp`, and `iss`/`aud`; picks the key by `kid` from **your own configured key set** (never from URLs or keys inside the token: `jku`, `x5u`, `jwk`); keeps access tokens short (minutes) with refresh-token rotation; loads keys from a secret manager. HMAC secrets: 256 random bits minimum. Snippets: authn-sessions-tokens.md §6.
@@ -649,7 +649,7 @@ How to test everything in this group offline: replace the model with a **scripte
 
 Detection for these classes is in access-control-and-apis.md (§1a inventory table, §6–§7, §9–§19), authn-sessions-tokens.md (§7, §9–§9c) and web-frontend-and-middleware.md (§3, §11–§12). The OWASP API Top 10 mapping is in standards-map.md §2.1.
 
-### 51. OAuth 2.0 / OIDC flow flaws: redirect URI, state/PKCE, implicit flow, scopes, refresh tokens, device code (CWE-601, CWE-352, CWE-287, CWE-613)
+### 51. OAuth 2.0 / OIDC flow flaws: redirect URI, state/PKCE, implicit flow, scopes, refresh tokens, device code (CWE-601, CWE-352, CWE-287, CWE-1464)
 - **In plain words**: "log in with…" and "authorize this app" pass a code or token through the user's browser. If the app is careless about where that code may be sent, who started the login, or what the token may do, someone else ends up logged in as the user or holding a token with more rights than anyone approved.
 - **Ask first**: is this code the **client** (logs users in through a provider), the **authorization server** (issues tokens), the **resource server** (accepts them), or several of these? Which redirect URIs are registered at the provider, and is the device-code flow enabled there? No answer: work out the role from the code, treat every client as public (PKCE, no secret), and list the provider-console checks as human actions.
 - **Root-cause fix**: let a maintained OAuth/OIDC library run the flow instead of hand-built requests. **Client**: authorization code + PKCE (S256); random single-use `state` bound to the browser session and compared on callback; OIDC `nonce`; ID token validated (signature, `iss`, `aud`, `exp`); with several providers, check the `iss` response parameter against the one the request was sent to (mix-up); redirect straight away from the callback so the code does not stay in the URL; no `client_secret` in browser or mobile code. **Authorization server**: exact-match redirect URIs; codes single-use, short-lived and bound to client, redirect URI and PKCE challenge; no implicit or password grant; scopes = requested ∩ allowed for the client ∩ approved by the user, never widened on refresh; refresh tokens rotated, with reuse revoking the whole family, and revoked on logout and password change; device flow only for clients that need it, with an approval page that names the client and scopes. **Resource server**: every endpoint names the scope it needs and compares whole scope values; audience checked. Snippets: authn-sessions-tokens.md §7.

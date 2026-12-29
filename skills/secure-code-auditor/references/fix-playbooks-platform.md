@@ -160,7 +160,7 @@ The other references show *what the secure config looks like* (secrets-managemen
 ### 6. Vulnerable dependency, NO patch
 - **In plain words**: a library you use has a known flaw and its maintainers have not released a fix. You cannot upgrade your way out, so you make the flaw unreachable or replace the library.
 - **Fix** (work down; record what you did, per findings-lifecycle.md "What to do when something can't be fixed"):
-  1. `[Claude]` Reachability: does your code call the vulnerable function with attacker-controlled input? `govulncheck ./...`, osv-scanner call analysis (v2: on by default for Go; `--call-analysis=<lang>` / `--no-call-analysis=<lang>`), or a manual trace. Not reachable → `mitigated` or `false_positive` with the evidence.
+  1. `[Claude]` Reachability: does your code call the vulnerable function with attacker-controlled input? `govulncheck ./...`, osv-scanner call analysis (v2: on by default for Go; `--call-analysis=<lang>` / `--no-call-analysis=<lang>`), or a manual trace. Not reachable → `low`, `mitigated` with the evidence; `false_positive` only when the vulnerable part is not installed or not shipped.
   2. `[Claude]` Turn the vulnerable feature off through the library's own options (e.g. disable DTD/entity processing, a codec, a protocol, a template feature).
   3. `[Claude]` Validate input at your boundary before it reaches the library: size caps, strict type/format allowlist, reject the construct the exploit needs. Test with the published proof-of-concept payload if one exists.
   4. `[Claude]` Look for a maintained fork or a distro/vendor backport; pin it by commit SHA or exact version. Or replace the library, or remove the dependency.

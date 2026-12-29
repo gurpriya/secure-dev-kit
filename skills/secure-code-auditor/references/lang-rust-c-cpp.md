@@ -28,6 +28,11 @@ rg -n -g '*.{c,h,cc,cpp,cxx,hpp,hh}' -e '\b(gets|strcpy|strcat|sprintf|vsprintf|
   -e 'XML_PARSE_NOENT|XML_PARSE_DTDLOAD|SSL_VERIFY_NONE|CURLOPT_SSL_VERIFY(PEER|HOST),\s*0' .
 rg -n -g 'CMakeLists.txt' -g 'Makefile*' -g '*.cmake' -g 'meson.build' -g '*.mk' \
   -e 'FORTIFY_SOURCE|stack-protector|fstack-clash|fcf-protection|branch-protection|-z,?relro|-z,?now|noexecstack|-fPIE|-pie|-fsanitize|-Wformat|-fno-stack-protector|-z,?execstack' .
+# C/C++: type confusion, uninitialised data sent out, threads, signal handlers, shared memory, unchecked results
+rg -n -g '*.{c,h,cc,cpp,cxx,hpp,hh,mm}' -e 'static_cast<\s*(const\s+)?\w[\w:]*\s*[*&]|\bunion\s+\w*\s*\{' -e '\b(send|sendto|write|fwrite|copy_to_user)\s*\([^;]*sizeof' -e 'pthread_create|std::(thread|async|jthread)|\brefcount|ref_?count\w*\s*(\+\+|--)' \
+  -e '\b(signal|sigaction)\s*\(' -e '\bshm_open\s*\(|MAP_SHARED|CreateFileMapping|copy_from_user\s*\(|\bget_user\s*\(' -e '=\s*(\([^)]*\)\s*)?(malloc|calloc|fopen|getenv|strdup|strchr|strstr)\s*\(' .
+# Native code called from safe languages: the calling side
+rg -n -g '!node_modules' -g '!vendor' -e 'import "C"|C\.(CString|GoBytes|malloc)|unsafe\.(Pointer|Slice)' -e 'ctypes\.|\bcffi\b|ffi\.cdef|FFI::' -e 'System\.loadLibrary|external fun |\bnative\s+[\w\[\]]+\s+\w+\(' -e 'DllImport|LibraryImport|Marshal\.(Copy|PtrTo)' -e 'node-addon-api|napi_|\bkoffi\b|ffi-napi|dart:ffi|bun:ffi|Deno\.dlopen|attach_function' .
 ```
 
 ## Sink table
@@ -61,9 +66,15 @@ rg -n -g 'CMakeLists.txt' -g 'Makefile*' -g '*.cmake' -g 'meson.build' -g '*.mk'
 | `off += snprintf(buf + off, sizeof buf - off, ...)` | OOB write (CWE-787) | `snprintf` returns the would-be length; `off` passes `sizeof buf`, next size arg underflows to huge | Check `n < 0 \|\| (size_t)n >= remaining` before adding |
 | `memset(key, 0, len)` before `free` | Secret left in memory (CWE-14) | Compiler removes the dead store | `explicit_bzero`, `memset_s` (C11 Annex K where available), `SecureZeroMemory`, `OPENSSL_cleanse` |
 | C++ `v[i]`, iterators kept across `push_back`/`erase`, `string_view`/`span` to temporaries | OOB / UAF (CWE-125/416) | Index from input; reallocation invalidates iterators/views | `.at()` or explicit bounds checks; `_GLIBCXX_ASSERTIONS`/hardened libc++; don't hold views past owner lifetime |
+| `static_cast`/`reinterpret_cast`/C cast or `union` member chosen by a tag or message field | Type confusion (CWE-843) | The object is really another type: numbers the attacker controls are used as pointers or function tables | Check the tag right before the cast; `std::variant`, or `dynamic_cast` with a null check. Test with `-fsanitize=vptr,undefined`; Clang CFI in release where possible |
+| Struct or buffer partly filled, then `send`/`write`/`fwrite(&s, sizeof s)` | Uninitialised memory sent out (CWE-908/457) | Leftover bytes, padding between fields included, reveal keys or addresses that defeat ASLR | `memset` or `calloc` first, write field by field, send the filled length only. Tests under MemorySanitizer |
+| Object reachable from two threads without a named lock; plain `refcount++`; callback that outlives its owner | Data race leading to UAF (CWE-362/416) | One thread frees or resizes while the other still uses the old pointer | Name the lock for every shared object (no name = finding); `std::atomic`; `shared_ptr`/`weak_ptr` for callbacks; tests under `-fsanitize=thread` |
+| Signal handler that calls `malloc`, `free`, `printf`, `syslog`, or takes a lock | Unsafe work in a handler (CWE-364/479) | The signal arrives in the middle of a heap operation and the handler corrupts the heap. This was OpenSSH's CVE-2024-6387: code execution without login | Only set a `volatile sig_atomic_t` flag, write one byte to a pipe, or `_exit`; do the work in the main loop |
+| Length read twice from shared memory (`MAP_SHARED`, `shm_open`, user memory in a driver) | Double fetch (CWE-367) | The other side changes the value between the check and the use | Copy the whole message once into private memory, check the copy, use only the copy |
+| Result of `malloc`, `fopen`, `getenv`, `strchr` or a lookup used without a check | NULL dereference (CWE-476) | Input that makes the call fail crashes the process. Rate as denial of service, unless the attacker also controls an offset added to it | Check before use, return early |
 | `system`, `popen` with input | Command injection (CWE-78) | `; id` | `execve`/`posix_spawn` with argv array and absolute path |
 | `atoi` | No error detection (CWE-20/190) | Overflow is UB | `strtol` with `errno` and endptr checks |
-| `tmpnam`, `mktemp` | Temp file race (CWE-377) | Symlink race | `mkstemp`, `O_EXCL` |
+| `tmpnam`, `mktemp` | Temp file race (CWE-367) | Symlink race | `mkstemp`, `O_EXCL` |
 | `rand()` for keys/tokens | Weak PRNG (CWE-338) | Predictable | `getrandom()`, `arc4random_buf`, `BCryptGenRandom` |
 | libxml2 `XML_PARSE_NOENT/DTDLOAD`, `SSL_VERIFY_NONE` | XXE / cert validation (CWE-611/295) | File read / MITM | Default flags; `SSL_VERIFY_PEER` + hostname check |
 
@@ -170,7 +181,25 @@ CFLAGS="-O2 -Wall -Wextra -Wformat -Wformat=2 -Wconversion -Wsign-conversion -Wi
   -fcf-protection=full -fPIE"   # x86_64; on aarch64 replace -fcf-protection=full with -mbranch-protection=standard
 LDFLAGS="-pie -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-z,nodlopen -Wl,--as-needed -Wl,--no-copy-dt-needed-entries"
 ```
+Also from the current guide: `-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST` for libc++ 18.1+ (the twin of `_GLIBCXX_ASSERTIONS`); for C `-Werror=implicit -Werror=incompatible-pointer-types -Werror=int-conversion`; in production builds `-fno-delete-null-pointer-checks -fno-strict-overflow -fno-strict-aliasing`; GCC 15+ `-fzero-init-padding-bits=all`; GCC `-Wtrampolines`.
+
 Verify a binary: `checksec --file=./app` (RELRO, canary, NX, PIE, FORTIFY) or `readelf -lW app | rg GNU_STACK`.
+
+## Native code called from safe languages (CWE-787, CWE-125, CWE-416)
+
+**Exploit.** A Go, Java, Python, .NET, Node, Ruby or PHP service passes a length, pointer or raw bytes to C. The C side trusts the length, or the caller frees or moves the buffer while C still holds it, and a "memory-safe" service has memory corruption that a request can reach.
+
+For each hit of the calling-side search answer four questions: who owns the memory, who frees it, who checks the length, how long is the pointer kept?
+
+| Caller | Typical mistake |
+|---|---|
+| Go (cgo) | `C.CString` never freed; Go pointer kept by C after the call; `C.GoBytes(p, n)` or `unsafe.Slice(p, n)` with `n` from the message; `int` cut to `C.int` |
+| Java/Kotlin (JNI) | `GetByteArrayElements` without checking `GetArrayLength`; signed `jint` as a size; missing `ReleaseXxx`; no check for a pending exception |
+| Python (`ctypes`, `cffi`) | `argtypes`/`restype` not set, so 64-bit pointers are cut; buffer freed by Python while C keeps it |
+| .NET (`DllImport`) | `StringBuilder` too small; `Marshal.Copy` with an outside length; delegate collected while C still calls it |
+| Node, Deno, Bun, Ruby, PHP, Dart | Wrong declared types; buffer length not passed on; callback after the object is gone |
+
+**Fix.** Check the length on both sides; copy at the border; free on the side that allocated; keep the wrapper small and typed. **Test:** fuzz through the binding with the native part built under ASan: empty input, a length larger than the data, a negative length, 2^31 and 2^32+1.
 
 ## Rust web services (axum, actix-web, rocket)
 Memory safety does not cover the web layer: authz, injection, SSRF, config and panics are the usual findings.

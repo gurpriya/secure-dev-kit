@@ -16,12 +16,16 @@ rg -n -t kotlin -t java -e 'addJavascriptInterface|setJavaScriptEnabled\(true\)|
 rg -n -t kotlin -t java -e 'getSharedPreferences\(|getDefaultSharedPreferences\(|MODE_WORLD_(READ|WRITE)ABLE|getExternal(FilesDir|StorageDirectory|CacheDir)' -e 'PendingIntent\.get\w+\(|FLAG_MUTABLE|registerReceiver\(|sendBroadcast\(' \
   -e 'onAuthenticationSucceeded|setUserAuthenticationRequired|CryptoObject' -e 'Log\.[dveiw]\(.*(?i:token|passw|secret|authorization|cookie)' -e 'FLAG_SECURE' .   # plaintext token storage, mutable pending intents, boolean-only biometrics, secrets in logcat
 
+# Android: overlays (no hit at all in an app with payment, delete or approval screens is a finding), code loading, old task behaviour, notifications
+rg -n -g '*.{xml,kt,java}' -e 'filterTouchesWhenObscured|setHideOverlayWindows|HIDE_OVERLAY_WINDOWS|PARTIALLY_OBSCURED|accessibilityDataSensitive' -e '(Dex|Path|InMemoryDex|DelegateLastDex)ClassLoader|System\.load(Library)?\(|createPackageContext\(|UnityPlayer' -e 'NotificationCompat\.Builder|setVisibility\(|setPublicVersion\(' .
+rg -n -g '*.{gradle,kts,xml,toml}' -e '\bminSdk(Version)?\b|taskAffinity|allowTaskReparenting|launchMode="single(Task|Instance)' .
+
 # iOS: plist, entitlements, code
 rg -n -g '*.plist' -g '*.entitlements' -g '*.xcconfig' -e 'NSAllowsArbitraryLoads|NSExceptionAllowsInsecureHTTPLoads|NSExceptionMinimumTLSVersion|NSPinnedDomains|CFBundleURLSchemes|get-task-allow|keychain-access-groups|associated-domains|UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace|(?i:api_?key|secret|token|passw)' -A1 .   # ATS exceptions, URL schemes, debug entitlement, keys in plist
 rg -n -t swift -t objc -e 'UserDefaults.*(?i:token|passw|secret|session|jwt|credential)|@AppStorage\(.*(?i:token|passw|secret|jwt)' -e '\b\w*[dD]efaults\.(set|setValue)\(.*(?i:token|passw|secret|session|jwt|credential)' -e 'kSecAttrAccessible(Always|AfterFirstUnlock\b|WhenUnlocked\b)' -e 'evaluatePolicy\(|SecAccessControlCreateWithFlags' \
   -e 'URLCredential\(trust:|credentialForTrust|allowInvalidCertificates|validatesDomainName\s*=\s*(NO|false)|DisabledTrustEvaluator|SecTrustSetExceptions' -e '(NSLog|print|os_log|debugPrint)\(.*(?i:token|passw|secret|authorization)|privacy:\s*\.public' .   # tokens outside Keychain (also through a variable such as `defaults.set(x, forKey: "refresh_token")`), migratable Keychain items, boolean biometrics, TLS trust overrides, secrets in logs
 rg -n -t swift -t objc -e 'WKScriptMessageHandler|userContentController\.add|addScriptMessageHandler|evaluateJavaScript\(|loadHTMLString\(|loadFileURL\(|AccessFromFileURLs|UIWebView|isInspectable' -e 'openURLContexts|open url: URL|openURL:|continue userActivity|\.host\??\.(contains|hasPrefix|hasSuffix)\(|absoluteString\.(contains|hasPrefix)\(' \
-  -e 'UIPasteboard\.general|unarchiveObject\(|unarchiveTopLevelObjectWithData|SFAuthenticationSession|prefersEphemeralWebBrowserSession' .   # WKWebView bridges and file access, URL-scheme handlers, weak host checks, insecure unarchiving
+  -e 'UIPasteboard\.general|unarchiveObject\(|unarchiveTopLevelObjectWithData|SFAuthenticationSession|prefersEphemeralWebBrowserSession' -e 'shouldAllowExtensionPointIdentifier|UNMutableNotificationContent|UNNotificationServiceExtension|hiddenPreviewsBodyPlaceholder|NSExtensionContext|suiteName:' .   # keyboards, notifications, extensions and App Groups; WKWebView bridges and file access, URL-scheme handlers, weak host checks, insecure unarchiving
 
 # All platforms: can a link, a scanned code or a setting change the server the app talks to? (§4)
 rg -n -i -t swift -t objc -t kotlin -t java -t dart -t js -t ts -g '!node_modules' -g '!*test*' -e '\b(use|set|switch|change|update|select|configure)\w*\([^)]{0,40}\b(server|host|base_?url|endpoint|environment|tenant)\w*\s*[:=,)]' -e '(queryItems|getQueryParameter|searchParams|queryParameters|values|params)\W.{0,40}["\x27](server|host|url|base_?url|endpoint|env|environment|account|token|session)["\x27]' .
@@ -40,7 +44,9 @@ rg -n --hidden -g '.env*' -g 'app.json' -g 'app.config.*' -g 'eas.json' -g 'pubs
   -e '(?i)(api[_-]?key|secret|token|passw(or)?d|private[_-]?key)\w*["\x27<>]?\s*[:=>]' -e 'AIza[0-9A-Za-z_-]{35}|sk_live_|-----BEGIN' -e '^\s*-\s+\.env' .   # every hit ships to users unless it is a public, restricted key
 ```
 
-Labels: OWASP MASVS v2 control groups (MASVS-STORAGE, -CRYPTO, -AUTH, -NETWORK, -PLATFORM, -CODE, -RESILIENCE, -PRIVACY). OWASP Mobile Top 10 2024: M1 Improper Credential Usage, M2 Inadequate Supply Chain Security, M3 Insecure Authentication/Authorization, M4 Insufficient Input/Output Validation, M5 Insecure Communication, M6 Inadequate Privacy Controls, M7 Insufficient Binary Protections, M8 Security Misconfiguration, M9 Insecure Data Storage, M10 Insufficient Cryptography. CWEs: 798 (hardcoded credentials), 312/922 (cleartext/insecure storage), 319 (cleartext transport), 295 (certificate validation), 926 (exported component), 927 (implicit intent), 939 (URL-scheme handler authorization), 940 (channel source not verified), 749 (exposed dangerous method, JS bridge), 532 (secrets in logs), 602 (client-side enforcement), 489 (debug code left on).
+Swift, Objective-C and Dart **as languages** (predicates, format strings, unsafe pointers, `Process`, raw SQL): run and read those sections of `lang-shell-sql-other.md` too.
+
+Labels: OWASP MASVS v2 control groups (MASVS-STORAGE, -CRYPTO, -AUTH, -NETWORK, -PLATFORM, -CODE, -RESILIENCE, -PRIVACY). OWASP Mobile Top 10 2024: M1 Improper Credential Usage, M2 Inadequate Supply Chain Security, M3 Insecure Authentication/Authorization, M4 Insufficient Input/Output Validation, M5 Insecure Communication, M6 Inadequate Privacy Controls, M7 Insufficient Binary Protections, M8 Security Misconfiguration, M9 Insecure Data Storage, M10 Insufficient Cryptography. CWEs: 798 (hardcoded credentials), 312/922 (cleartext/insecure storage), 319 (cleartext transport), 295 (certificate validation), 926 (exported component), 1021 (overlay, task hijacking), 94/427 (code loaded from outside), 927 (implicit intent), 939 (URL-scheme handler authorization), 940 (channel source not verified), 749 (exposed dangerous method, JS bridge), 532 (secrets in logs), 602 (client-side enforcement), 489 (debug code left on).
 
 Severity rule of thumb: the attacker owns the device and the binary. A finding is high when it exposes a secret that works against the backend, lets another app or a link drive an authenticated action, or lets a network attacker read or change traffic. It is **critical** when one tap on a link is enough to hand over the session or to switch the app to another server (methodology, "Fixed anchors"). "Needs root" lowers likelihood, it does not close the finding for tokens with long lifetimes.
 
@@ -98,6 +104,8 @@ Every externally reachable entry point is attacker input: Android exported activ
 - **Pending intents.** `FLAG_MUTABLE` with an empty or implicit base intent lets the receiving app fill in the target. Use `FLAG_IMMUTABLE` and an explicit component.
 - **Implicit broadcasts and results** carrying tokens are readable by any app with a matching filter (CWE-927). Use explicit intents / `setPackage`.
 
+- **Launch options from other apps.** Intent extras or link parameters passed on as command-line or engine options let another app name a library that the runtime then loads with your permissions (CWE-88/427). The Unity runtime did this (CVE-2025-59489, builds made with a runtime from before 2025-10-02): updating the editor is not enough, the app must be rebuilt and shipped again. Take only the extras you know, by name and type.
+
 ## 5. WebViews
 
 | Pattern | Risk | Fix |
@@ -125,7 +133,7 @@ RN `react-native-webview`: `originWhitelist={['*']}`, `onMessage` handlers that 
 - **Biometric gating done right.** `BiometricPrompt` success callbacks, `LAContext.evaluatePolicy`, RN `LocalAuthentication.authenticateAsync`, Flutter `local_auth` return a boolean. On a hooked or patched app the boolean is flipped (Frida/objection one-liner). Bind the secret to the check instead: Android Keystore key with `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`, used through `BiometricPrompt.CryptoObject`; iOS Keychain item with `SecAccessControlCreateWithFlags(..., .biometryCurrentSet, ...)`, so the OS releases the token only after the user authenticates. For step-up on sensitive server actions, sign a server challenge with a Keystore/Secure Enclave key and verify on the server.
 - **Local PIN/passcode** checked only in app code with an unbounded retry count is bypassable; derive a key from it (or gate a Keystore/Keychain item) and enforce attempt limits server-side where the PIN protects server actions.
 - **Logout** must clear Keystore/Keychain items, WebView cookies and caches, and revoke the refresh token server-side. iOS Keychain items survive app uninstall; clear on first launch after install.
-- **Push and SMS.** No secrets or full PII in push payloads; OTP auto-read must verify the sender/format (Android SMS Retriever / User Consent API).
+- **Push and SMS.** No secrets or full PII in push payloads; notifications with personal data hide it on the lock screen (Android `VISIBILITY_PRIVATE` plus `setPublicVersion(...)`, iOS `hiddenPreviewsBodyPlaceholder` on the category); OTP auto-read must verify the sender/format (Android SMS Retriever / User Consent API).
 
 ## 7. Platform config
 
@@ -137,12 +145,21 @@ RN `react-native-webview`: `originWhitelist={['*']}`, `onMessage` handlers that 
 | `FileProvider` paths XML | `<root-path>`, or `<external-path path="."/>`, shares the whole filesystem/storage. Declare the narrowest directory; grant per-URI with `FLAG_GRANT_READ_URI_PERMISSION`, not `grantUriPermission` to wide packages |
 | Receiving shared files | The `_display_name` from another app's provider is attacker-controlled; using it as a local filename overwrites app files (path traversal). Generate your own filename |
 | Permissions | Requested dangerous permissions match features; custom permissions use `protectionLevel="signature"` |
-| Tapjacking | Sensitive confirm buttons: `filterTouchesWhenObscured="true"` |
+| Tapjacking and overlays | See "Overlays" below the table |
+| Code loaded at run time | `System.loadLibrary("fixed")` is fine. `System.load(path)`, `DexClassLoader`, `createPackageContext(..., CONTEXT_INCLUDE_CODE)`: trace the path. If another app can write or choose it, that app's code runs with your permissions (CWE-94/427). Ship code inside the app; if it must be loaded, keep it in internal storage and verify a signature against a built-in key first |
+| Task hijacking ("StrandHogg") | On Android 10 and older a hostile app can put its own screen into your app's task, so the user sees a fake login when opening your app. Fix: `minSdk` 30. Below that `taskAffinity=""` and no `allowTaskReparenting="true"` help only against the first version of the attack |
+| Keyboards, accessibility, app extensions | Third-party keyboards read what is typed: iOS `shouldAllowExtensionPointIdentifier` returns false for `.keyboard` in high-risk apps. Android 14+: `accessibilityDataSensitive` on codes and balances. An extension or widget checks the session itself, does not trust the shared App Group folder, and shows no personal data on the lock screen |
 | Release hardening | R8/minify on, no test/dev activities or debug menus, no `http://10.0.2.2`/staging endpoints, logging stripped |
 | iOS entitlements | `get-task-allow` false in distribution; `keychain-access-groups` and App Groups shared only with apps that need them; `aps-environment` production; associated domains correct; no `?mode=developer` on associated domains in release |
 | iOS `Info.plist` | ATS (§3); `CFBundleURLTypes` schemes all handled safely (§4); `UIFileSharingEnabled`/`LSSupportsOpeningDocumentsInPlace` expose `Documents`; each `NS*UsageDescription` is present, truthful and matches real use (MASVS-PRIVACY, M6) |
 | iOS privacy manifest | `PrivacyInfo.xcprivacy` declares collected data and required-reason APIs for the app and bundled SDKs (verify current App Store requirements) |
 | iOS data protection | Default file protection class is adequate (`NSFileProtectionComplete` for sensitive files); `NSKeyedUnarchiver` uses `requiringSecureCoding: true` with explicit classes |
+
+**Overlays (CWE-1021).** A hostile app on the same phone tricks the user into tapping your button: it covers the button, or it covers everything **except** the button so that the text reads differently, or it opens your screen with an almost invisible animation. Since Android 12 the system blocks taps through full overlays from other apps, except layers under 0.8 opacity in system-alert windows and window animations. **Partial covering has no protection by default.** On screens that pay, delete, grant rights or approve a login:
+- `android:filterTouchesWhenObscured="true"` in the layout; on Android 14+ this also hides the view from accessibility services that are not assistive tools.
+- `window.setHideOverlayWindows(true)` (Android 12+, permission `HIDE_OVERLAY_WINDOWS`).
+- Ignore touches with `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (this can annoy users of harmless floating apps: limit it to these screens).
+- Do not export these activities. No high-value action with one tap: biometric or typed value, and the server checks it.
 
 ## 8. Logging and analytics leakage
 
@@ -276,6 +293,7 @@ No toolchain or device here: write the source-level test (manifest, plist, sourc
 
 - Deep links: instrumented test (Espresso / XCUITest / Detox / `integration_test`) opens `https://app.example.com.evil.tld/`, `https://evil.tld/?app.example.com`, `https://app.example.com@evil.tld/`, `javascript:`, `file://`; each is refused. A link to a state-changing route shows a confirmation and does nothing when logged out. A link that names another server changes nothing until the user confirms the host shown, and the old session is gone afterwards (assert that no request with the old token reaches the new host). Manual: `adb shell am start -a android.intent.action.VIEW -d '<url>'`, `xcrun simctl openurl booted '<url>'`.
 - Exported components: unit test parses the merged manifest and fails on any `exported="true"` not in an allowlist; `adb shell am start -n pkg/.TransferActivity` from the shell is denied.
+- Overlays: a small test app draws over everything except the confirm button; the tap does nothing. Code loading: start the entry activity with unknown extras (`adb shell am start -n pkg/.Main --es x y`); nothing changes.
 - WebView: test page on a non-allowlisted origin gets no bridge object (`typeof window.app === 'undefined'`) and navigation to it is blocked.
 - Storage: after login, test reads `shared_prefs/*.xml`, `Library/Preferences/*.plist`, the AsyncStorage DB, and app documents; no token/password pattern appears. Keychain query asserts the item's accessibility class. `adb backup`/device transfer contains no token store.
 - Network: app run through an intercepting proxy with an untrusted CA makes zero successful API calls; with pinning, also with a user-trusted CA. CI check: merged manifest and `Info.plist` contain no cleartext/ATS-wide exceptions; release build has no accept-all `TrustManager` (grep in CI).
@@ -291,6 +309,8 @@ No toolchain or device here: write the source-level test (manifest, plist, sourc
 - [ ] Sensitive screens protected from screenshots/app-switcher; clipboard and logs carry no secrets
 - [ ] No cleartext traffic; no ATS/NSC broad exceptions; no trust-all code in any HTTP client or WebView; pinning (if used) has backup pins and a rotation plan
 - [ ] Every exported component, URL scheme, App/Universal Link handler validates input, matches hosts exactly, and never performs a sensitive action without in-app confirmation; no link changes server, account or environment without showing the host and ending the session
+- [ ] Payment, delete and approval screens are protected against overlays, partial ones included; no code or engine option comes from another app; `minSdk` 30 or the reason why not
+- [ ] Notifications, widgets and extensions show no personal data on the lock screen
 - [ ] WebViews load only allowlisted https origins; bridges origin-checked; file access off; debugging off in release
 - [ ] OAuth code + PKCE in the system browser; no client secret, no embedded WebView login; refresh tokens rotated and revocable
 - [ ] Biometric/PIN gates release a Keystore/Keychain-bound secret rather than a boolean

@@ -14,8 +14,8 @@ Use this file to label every finding with the right IDs. Labels matter: assessor
 |---|---|---|
 | OWASP Top 10 (web) | 2025 (8th edition) | RC Nov 6 2025; final reported ~Jan 2026. The official site states no date |
 | OWASP API Security Top 10 | 2023 | No later edition found |
-| OWASP Top 10 for LLM Apps | 2026 (released Aug 4 2026) | 2025 edition (Nov 2024) still widely cited. 2026 IDs below: verify against genai.owasp.org before citing |
-| CWE Top 25 | 2025 (page updated Dec 15 2025) | Check cwe.mitre.org/top25 for a late-2026 release |
+| OWASP Top 10 for LLM Apps | 2026 (released Aug 4 2026) | 2025 edition (Nov 2024) still widely cited. The 2026 IDs below match the final list OWASP published |
+| CWE Top 25 | 2026 (December 2026) | A new list comes out each year around December: check cwe.mitre.org/top25 |
 | OWASP ASVS | 5.0.0 (May 30 2025) | ~350 requirements, 17 chapters, levels L1–L3 |
 | OWASP Top 10 CI/CD Security Risks | CICD-SEC-1..10 | Use for pipeline findings (see supply-chain-and-cicd.md) |
 
@@ -35,7 +35,7 @@ The ranking draws on 2.8M+ applications. 589 CWEs were analysed and 248 map into
 - **What**: insecure defaults, debug mode, verbose errors, unneeded features, missing hardening headers, XXE-enabled parsers, permissive cloud storage.
 - **How exploited**: default admin credentials; reading `/.git/` or `/.env`; stack traces revealing versions; XXE `<!ENTITY x SYSTEM "file:///etc/passwd">`; billion laughs; Spring Actuator `/heapdump`; public buckets.
 - **Code indicators**: `DEBUG = True`, `app.run(debug=True)`, `ALLOWED_HOSTS = ['*']`, `DocumentBuilderFactory` without `disallow-doctype-decl`, `resolve_entities=True`, cookies without `Secure`/`HttpOnly`, missing CSP/HSTS, `management.endpoints.web.exposure.include=*`, `"Principal": "*"`.
-- **Key CWEs (16 mapped; verify on the 2025 page)**: 16, 260, 315, 520, 526, 547, 611, 614, 756, 776, 942, 1004, 1174.
+- **Key CWEs (16 mapped)**: 15, 16, 260, 315, 489, 526, 547, 611, 614, 776, 942, 1004, 1174.
 
 ### A03:2025 Software Supply Chain Failures (2021: A06 Vulnerable and Outdated Components, broadened)
 - **What**: compromised or vulnerable build, distribution and update processes; untracked transitive dependencies; weak CI/CD change control. It has the fewest occurrences in the data but the highest average exploit and impact scores.
@@ -47,7 +47,7 @@ The ranking draws on 2.8M+ applications. 589 CWEs were analysed and 248 map into
 - **What**: missing or weak encryption, weak hashing, bad randomness, disabled certificate validation, poor key management.
 - **How exploited**: sniffing cleartext; cracking unsalted MD5 or SHA-1 password hashes; predicting `Math.random()` tokens; ECB pattern leakage; padding oracles; MITM when TLS verification is off.
 - **Code indicators**: `md5(`, `sha1(` used for passwords, `DES`, `RC4`, `AES/ECB`, `Cipher.getInstance("AES")` (defaults to ECB), static IVs or nonces, `random.random()` for tokens, `verify=False`, `rejectUnauthorized: false`, `InsecureSkipVerify: true`, hard-coded keys, bcrypt cost < 10.
-- **Key CWEs (32 mapped; verify)**: 259, 295, 319, 321, 326, 327, 328, 329, 330, 331, 338, 347, 523, 757, 759, 760, 916.
+- **Key CWEs (32 mapped)**: 319, 321, 326, 327, 328, 329, 330, 331, 338, 347, 523, 757, 759, 760, 916.
 
 ### A05:2025 Injection, including XSS (2021: A03)
 - **What**: untrusted data interpreted as code or a command: SQL, NoSQL, OS command, argument, LDAP, XPath, template, expression language, header/CRLF, XSS.
@@ -59,13 +59,13 @@ The ranking draws on 2.8M+ applications. 589 CWEs were analysed and 248 map into
 - **What**: the design itself lacks a control, so fixing the code alone cannot repair it. Covers business logic, missing limits and trust-boundary errors.
 - **How exploited**: tampering with a client-computed `price`; reusing a coupon through a race; weak recovery questions; unrestricted file upload; bots scalping inventory.
 - **Code indicators**: trusting client-sent `price`, `total`, `role` or `isAdmin`; multi-step flows without server-side state checks; read-modify-write balance updates with no transaction or `FOR UPDATE`; upload handlers that check only `Content-Type` or the extension.
-- **Key CWEs (verify)**: 73, 209, 256, 269, 311, 312, 434, 501, 522, 602, 640, 799, 841, 1021.
+- **Key CWEs**: 73, 256, 266, 269, 311, 312, 362, 434, 436, 501, 522, 602, 693, 799, 841, 1021.
 
 ### A07:2025 Authentication Failures (2021: A07 Identification and Authentication Failures, renamed)
 - **What**: weak login, session or token handling that allows impersonation.
 - **How exploited**: credential stuffing; brute force with no throttling; session fixation; JWT `alg:none` or RS256→HS256 confusion; guessable reset tokens; skipping an MFA step.
 - **Code indicators**: login with no rate limit; `jwt.decode(..., verify=False)`, algorithms not pinned, `ignoreExpiration`; no session regeneration after login; `password ==` (non-constant-time); hard-coded `password=`; reset tokens derived from timestamps or user IDs.
-- **Key CWEs (36 mapped; verify)**: 287, 288, 290, 294, 295, 306, 307, 346, 384, 521, 613, 620, 640, 798, 1216.
+- **Key CWEs (36 mapped)**: 259, 287, 288, 290, 294, 295, 306, 307, 346, 384, 521, 620, 640, 798, 1390. Certificate checks that are switched off (295) belong here, not in A04.
 
 ### A08:2025 Software or Data Integrity Failures (2021: A08)
 - **What**: code or data trusted without integrity checks: insecure deserialization, unsigned updates, CDN scripts without SRI, mass assignment, tampered client state.
@@ -174,41 +174,43 @@ Short names: **AC** = access-control-and-apis.md, **AUTHN** = authn-sessions-tok
 | Misinformation | LLM09 | LLM07 | Auto-installing LLM-suggested packages (slopsquatting); unreviewed generated code |
 | Unbounded Consumption | LLM10 | LLM06 | No `max_tokens`, no per-user quota, uncapped agent loops |
 
-At the code level, LLM output handling is an ordinary A05 injection with the model as the taint source. Add `completion.choices[0].message.content`, `response.text` and tool-call arguments to the source list. Any authorization decision delegated to the model is a design flaw (A06 + A01). OWASP also publishes an Agentic Top 10 (2026); read it alongside the LLM list for agent tooling (contents not summarized here, so verify before citing). Detail lives in llm-and-ai-apps.md.
+At the code level, LLM output handling is an ordinary A05 injection with the model as the taint source. Add `completion.choices[0].message.content`, `response.text` and tool-call arguments to the source list. Any authorization decision delegated to the model is a design flaw (A06 + A01). OWASP also publishes an Agentic Top 10 (2026); read it alongside the LLM list for agent tooling (llm-and-ai-apps.md maps ASI01 to ASI10 to its sections). Detail lives in llm-and-ai-apps.md.
 
 ---
 
-## 4. CWE Top 25 (2025)
+## 4. CWE Top 25 (2026)
 
-| Rank | CWE | Name | Δ vs 2024 | OWASP 2025 home |
+| Rank | CWE | Name | Δ vs 2025 | OWASP 2025 home |
 |---|---|---|---|---|
 | 1 | 79 | Cross-site Scripting | 0 | A05 |
-| 2 | 89 | SQL Injection | +1 | A05 |
-| 3 | 352 | Cross-Site Request Forgery | +1 | A01 |
-| 4 | 862 | Missing Authorization | +5 | A01 |
-| 5 | 787 | Out-of-bounds Write | −3 | memory safety |
-| 6 | 22 | Path Traversal | −1 | A01 |
-| 7 | 416 | Use After Free | +1 | memory safety |
-| 8 | 125 | Out-of-bounds Read | −2 | memory safety |
-| 9 | 78 | OS Command Injection | −2 | A05 |
-| 10 | 94 | Code Injection | +1 | A05 |
-| 11 | 120 | Classic Buffer Overflow | new | memory safety |
-| 12 | 434 | Unrestricted Upload of Dangerous File Type | −2 | A06 |
-| 13 | 476 | NULL Pointer Dereference | +8 | A10 |
-| 14 | 121 | Stack-based Buffer Overflow | new | memory safety |
-| 15 | 502 | Deserialization of Untrusted Data | +1 | A08 |
-| 16 | 122 | Heap-based Buffer Overflow | new | memory safety |
-| 17 | 863 | Incorrect Authorization | +1 | A01 |
-| 18 | 20 | Improper Input Validation | −6 | A05 |
-| 19 | 284 | Improper Access Control | new | A01 |
-| 20 | 200 | Exposure of Sensitive Information | −3 | A01 |
-| 21 | 306 | Missing Authentication for Critical Function | +4 | A07 |
-| 22 | 918 | Server-Side Request Forgery | −3 | A01 |
-| 23 | 77 | Command Injection | −10 | A05 |
-| 24 | 639 | Authorization Bypass Through User-Controlled Key (IDOR) | +6 | A01 |
-| 25 | 770 | Allocation of Resources Without Limits | +1 | API4:2023 |
+| 2 | 78 | OS Command Injection | +7 | A05 |
+| 3 | 89 | SQL Injection | −1 | A05 |
+| 4 | 306 | Missing Authentication for Critical Function | +17 | A07 |
+| 5 | 284 | Improper Access Control | +14 | A01 |
+| 6 | 94 | Code Injection | +4 | A05 |
+| 7 | 22 | Path Traversal | −1 | A01 |
+| 8 | 502 | Deserialization of Untrusted Data | +7 | A08 |
+| 9 | 416 | Use After Free | −2 | memory safety |
+| 10 | 862 | Missing Authorization | −6 | A01 |
+| 11 | 20 | Improper Input Validation | +7 | A05 |
+| 12 | 787 | Out-of-bounds Write | −7 | memory safety |
+| 13 | 918 | Server-Side Request Forgery | +9 | A01 |
+| 14 | 287 | Improper Authentication | new | A07 |
+| 15 | 434 | Unrestricted Upload of Dangerous File Type | −3 | A06 |
+| 16 | 122 | Heap-based Buffer Overflow | 0 | memory safety |
+| 17 | 288 | Authentication Bypass Using an Alternate Path or Channel | new | A07 |
+| 18 | 269 | Improper Privilege Management | new | A06 |
+| 19 | 121 | Stack-based Buffer Overflow | −5 | memory safety |
+| 20 | 125 | Out-of-bounds Read | −12 | memory safety |
+| 21 | 200 | Exposure of Sensitive Information | −1 | A01 |
+| 22 | 863 | Incorrect Authorization | −5 | A01 |
+| 23 | 693 | Protection Mechanism Failure | new | A06 |
+| 24 | 77 | Command Injection | −1 | A05 |
+| 25 | 98 | PHP Remote File Inclusion (user input in `include`/`require`) | new | A05 |
 
-Dropped from the 2024 list (from memory; verify): 287, 269, 119, 798, 190, 400. They are still valid CWEs to cite. Eight of the 25 fall under A01:2025 Broken Access Control (862, 863, 284, 639, 352, 22, 918, 200), and four of those are pure authorization checks (862, 863, 284, 639). Scanners find few of them, which is why the audit prioritizes access control.
+Source: cwe.mitre.org/top25, 2026 list (December 2026). Dropped since the 2025 list: 352 (CSRF), 476, 639 (IDOR), 770, 120. They are still valid CWEs to cite, and IDOR is still one of the most common findings: a lower rank is no reason to look less. Six of the 25 fall under A01:2025 Broken Access Control (22, 200, 284, 862, 863, 918), and three of those are pure authorization checks (284, 862, 863). Scanners find few of them, which is why the audit prioritizes access control.
+
+**Retired CWEs, never cite:** 613 (session expiry): use 1463 for a timeout that is too long or missing, 1464 for a session that logout or a password change does not end. 377 (temporary files): use 367 for the race on a predictable name, 378 for loose permissions. OWASP's own category pages may still list the old numbers.
 
 ---
 
@@ -226,7 +228,7 @@ Dropped from the 2024 list (from memory; verify): 287, 269, 119, 798, 190, 400. 
 | V4 API and Web Service | HTTP method handling, content-type checks, GraphQL depth and cost limits, WebSocket auth | API4, API8 |
 | V5 File Handling | Upload type and size limits, filename traversal, storage outside webroot, zip-slip and zip bombs | A01, A06; CWE-22/434/409 |
 | V6 Authentication | No composition rules, breached-password check, MFA, brute-force throttling, no default or hard-coded credentials | A07, API2; CWE-287/307/798 |
-| V7 Session Management | ID rotation on login, timeouts, server-side logout invalidation, cookie attributes | A07; CWE-384/613 |
+| V7 Session Management | ID rotation on login, timeouts, server-side logout invalidation, cookie attributes | A07; CWE-384/1463/1464 |
 | V8 Authorization | Object, function and field-level checks; deny by default; tenant isolation | A01, API1/3/5; CWE-862/863/639/915 |
 | V9 Self-contained Tokens | Signature verification, algorithm allow-list, `exp`/`nbf`/`aud`/`iss` validation, key confusion | A07, A08; CWE-347 |
 | V10 OAuth and OIDC | PKCE, exact redirect URI match, `state`/`nonce`, audience, no implicit or ROPC grant | A07; CWE-601/352 |
@@ -364,38 +366,39 @@ Source: official OWASP ASVS 5.0.0 export, tag `v5.0.0`, https://raw.githubuserco
 
 | OWASP Top 10:2025 | 2021 | API 2023 | LLM 2025 / 2026 | Primary CWEs (Top-25 rank) | ASVS 5.0 | Skill reference file |
 |---|---|---|---|---|---|---|
-| A01 Broken Access Control: IDOR, BFLA, tenant isolation | A01 | API1, API3, API5 | LLM06/LLM03, LLM08/LLM09 | 862 (#4), 863 (#17), 284 (#19), 639 (#24), 200 (#20) | V8 | access-control-and-apis.md |
-| A01: CSRF, CORS, open redirect | A01 | API8 | — | 352 (#3), 601, 942, 1275 | V3, V10 | web-frontend-and-middleware.md |
-| A01: path traversal, file upload | A01 | — | — | 22 (#6), 434 (#12) | V5 | lang-*.md, access-control-and-apis.md |
-| A01: SSRF | A10 | API7 | LLM05/LLM10, LLM06/LLM03 | 918 (#22) | V1, V5, V12 | access-control-and-apis.md, iac-cloud-containers.md (IMDSv2) |
+| A01 Broken Access Control: IDOR, BFLA, tenant isolation | A01 | API1, API3, API5 | LLM06/LLM03, LLM08/LLM09 | 862 (#10), 863 (#22), 284 (#5), 639, 200 (#21) | V8 | access-control-and-apis.md |
+| A01: CSRF, CORS, open redirect (A02 when the only CWE is 942) | A01 | API8 | — | 352, 601, 942, 1275 | V3, V10 | web-frontend-and-middleware.md |
+| A01: path traversal | A01 | — | — | 22 (#7) | V5 | lang-*.md, access-control-and-apis.md |
+| A01: SSRF | A10 | API7 | LLM05/LLM10, LLM06/LLM03 | 918 (#13) | V1, V5, V12 | access-control-and-apis.md, iac-cloud-containers.md (IMDSv2) |
 | A02 Security Misconfiguration: app (debug, headers, XXE) | A05 | API8, API9 | — | 611, 16, 489, 942 | V3, V13 | web-frontend-and-middleware.md, lang-*.md |
 | A02 Security Misconfiguration: infra (cloud, K8s, Docker) | A05 | API8 | — | 732, 276, 250 | V13 | iac-cloud-containers.md |
 | A03 Software Supply Chain Failures | A06 (+A08) | API10 | LLM03/LLM04 | 1104, 1357, 1395, 829 | V13, V15 | supply-chain-and-cicd.md |
-| A04 Cryptographic Failures | A02 | — | — | 327, 328, 330, 916, 295, 319 | V11, V12, V14 | lang-*.md, authn-sessions-tokens.md (password hashing) |
+| A04 Cryptographic Failures | A02 | — | — | 327, 328, 330, 347, 916, 319 | V11, V12, V14 | lang-*.md, authn-sessions-tokens.md (password hashing) |
 | A07 Authentication Failures: hard-coded credentials and secrets (A04 instead for a hard-coded crypto key; A02 for a literal in deployment config) | A07 (A02 for crypto keys, A05 for config) | — | LLM07/LLM08 | 798, 321, 259 | V13 | secrets-management.md |
-| A05 Injection: SQL, command, code, template | A03 | API8, API10 | LLM01, LLM05/LLM10 | 89 (#2), 78 (#9), 94 (#10), 77 (#23), 20 (#18) | V1 | lang-*.md |
+| A05 Injection: SQL, command, code, template | A03 | API8, API10 | LLM01, LLM05/LLM10 | 89 (#3), 78 (#2), 94 (#6), 77 (#24), 20 (#11) | V1 | lang-*.md |
 | A05 Injection: XSS and DOM sinks | A03 | — | LLM05/LLM10 | 79 (#1) | V1, V3 | web-frontend-and-middleware.md, lang-*.md |
-| A06 Insecure Design: business logic, races, limits | A04 | API4, API6 | LLM10/LLM06 | 841, 362, 770 (#25), 602 | V2, V4 | access-control-and-apis.md |
-| A07 Authentication Failures | A07 | API2 | — | 306 (#21), 287, 307, 384, 613, 347 | V6, V7, V9, V10 | authn-sessions-tokens.md |
-| A07 / A01: OAuth flows, API keys, signed requests, gateway-only auth (playbooks §51, §52, §57, §62) | A07, A01 | API2, API5 | — | 287, 306 (#21), 352 (#3), 522, 294, 290 | V6, V9, V10 | authn-sessions-tokens.md §7, §9–§9c; access-control-and-apis.md §14, §17 |
-| A02 / A06: API surface: old versions, parsing gaps, cached private responses, gRPC and socket defaults (§55, §58–§61) | A05, A04 | API8, API9, API4 | — | 436, 524, 1385, 770 (#25) | V4, V13 | access-control-and-apis.md §9, §12–§15; web-frontend-and-middleware.md §12 |
-| A08 Integrity: deserialization | A08 | — | LLM03/LLM04 | 502 (#15) | V1, V15 | lang-*.md |
+| A06: file upload of a dangerous type | A04 | — | — | 434 (#15) | V5 | web-frontend-and-middleware.md §10, lang-*.md |
+| A06 Insecure Design: business logic, races, limits | A04 | API4, API6 | LLM10/LLM06 | 841, 362, 770, 602 | V2, V4 | access-control-and-apis.md |
+| A07 Authentication Failures | A07 | API2 | — | 306 (#4), 287 (#14), 295, 307, 384, 1463, 1464 | V6, V7, V9, V10 | authn-sessions-tokens.md |
+| A07 / A01: OAuth flows, API keys, signed requests, gateway-only auth (playbooks §51, §52, §57, §62) | A07, A01 | API2, API5 | — | 287, 306 (#4), 352, 522, 294, 290 | V6, V9, V10 | authn-sessions-tokens.md §7, §9–§9c; access-control-and-apis.md §14, §17 |
+| A02 / A06: API surface: old versions, parsing gaps, cached private responses, gRPC and socket defaults (§55, §58–§61) | A05, A04 | API8, API9, API4 | — | 436, 524, 1385, 770 | V4, V13 | access-control-and-apis.md §9, §12–§15; web-frontend-and-middleware.md §12 |
+| A08 Integrity: deserialization | A08 | — | LLM03/LLM04 | 502 (#8) | V1, V15 | lang-*.md |
 | A08 Integrity: mass assignment | A08 | API3 | — | 915 | V8, V15 | access-control-and-apis.md |
 | A08 Integrity: SRI, unsigned artifacts | A08 | — | — | 829, 494, 353 | V3, V15 | web-frontend-and-middleware.md, supply-chain-and-cicd.md |
 | A09 Logging and Alerting Failures | A09 | — | LLM02 | 117, 532, 778, 223 | V16 | audit-methodology-and-reporting.md, compliance-map.md |
-| A10 Exceptional Conditions: fail-open, swallowed errors | (A04/A05) | API8 | — | 636, 755, 209, 476 (#13), 252 | V16 | lang-*.md |
+| A10 Exceptional Conditions: fail-open, swallowed errors | (A04/A05) | API8 | — | 636, 755, 209, 476, 252 | V16 | lang-*.md |
 | LLM-specific: prompt injection, agency, RAG | — | — | all | 77, 94, 862, 200 | V8, V1 | llm-and-ai-apps.md |
-| A01 / A07: MCP server exposed, caller-claimed tenant or role (playbook §41) | A01, A07 | API1, API2 | LLM06/LLM03 | 306 (#21), 287, 639 (#24) | V6, V8 | llm-and-ai-apps.md §10 |
+| A01 / A07: MCP server exposed, caller-claimed tenant or role (playbook §41) | A01, A07 | API1, API2 | LLM06/LLM03 | 306 (#4), 287, 639 | V6, V8 | llm-and-ai-apps.md §10 |
 | A03 / A08: MCP client trusts remote tools: shadowing, unpinned definitions, cleartext (§42) | A06, A08 | API10 | LLM03/LLM04, LLM01 | 829, 494, 345 | V12, V15 | llm-and-ai-apps.md §10 |
-| A01: agent memory or notes poisoning (§43) | A01 | API1 | LLM01, LLM04/LLM05 | 639 (#24), 1427 | V8 | llm-and-ai-apps.md §11 |
+| A01: agent memory or notes poisoning (§43) | A01 | API1 | LLM01, LLM04/LLM05 | 639, 1427 | V8 | llm-and-ai-apps.md §11 |
 | A01: agent hand-off raises privileges (§44) | A01 | API5 | LLM06/LLM03 | 269, 266 | V8 | llm-and-ai-apps.md §11 |
-| A01 / A06: human approval the model can forge or replay (§45) | A01, A04 | API5, API6 | LLM06/LLM03 | 862 (#4), 294, 345 | V2, V8 | llm-and-ai-apps.md §4 |
-| A01: RAG retrieval not tenant-filtered, untrusted ingestion (§46) | A01 | API1 | LLM08/LLM09, LLM04/LLM05, LLM01 | 639 (#24), 1427 | V8 | llm-and-ai-apps.md §5, §6 |
+| A01 / A06: human approval the model can forge or replay (§45) | A01, A04 | API5, API6 | LLM06/LLM03 | 862 (#10), 294, 345 | V2, V8 | llm-and-ai-apps.md §4 |
+| A01: RAG retrieval not tenant-filtered, untrusted ingestion (§46) | A01 | API1 | LLM08/LLM09, LLM04/LLM05, LLM01 | 639, 1427 | V8 | llm-and-ai-apps.md §5, §6 |
 | A05: model output rendering, image/link exfiltration (§47) | A03 | — | LLM05/LLM10, LLM02 | 79 (#1), 201 | V1, V3 | llm-and-ai-apps.md §2 |
-| A06 / A01: unattended or triggered agent with powerful tools (§48) | A04, A01 | API5, API6 | LLM06/LLM03, LLM01 | 250, 345, 306 (#21) | V2, V8 | llm-and-ai-apps.md §4, §11 |
-| A01: model-called tool without its own authorization or argument checks (§49) | A01 | API1, API5 | LLM06/LLM03 | 862 (#4), 639 (#24), 20 (#18) | V2, V8 | llm-and-ai-apps.md §4 |
-| A06: agent loop without step, time or cost limits (§50) | A04 | API4 | LLM10/LLM06 | 770 (#25), 400 | V2 | llm-and-ai-apps.md §8 |
-| Memory safety (C/C++/unsafe Rust) | — | — | — | 787 (#5), 416 (#7), 125 (#8), 120 (#11), 121 (#14), 122 (#16) | V15 | lang-rust-c-cpp.md (plus tooling.md for clang-tidy, sanitizers, clippy) |
+| A06 / A01: unattended or triggered agent with powerful tools (§48) | A04, A01 | API5, API6 | LLM06/LLM03, LLM01 | 250, 345, 306 (#4) | V2, V8 | llm-and-ai-apps.md §4, §11 |
+| A01: model-called tool without its own authorization or argument checks (§49) | A01 | API1, API5 | LLM06/LLM03 | 862 (#10), 639, 20 (#11) | V2, V8 | llm-and-ai-apps.md §4 |
+| A06: agent loop without step, time or cost limits (§50) | A04 | API4 | LLM10/LLM06 | 770, 400 | V2 | llm-and-ai-apps.md §8 |
+| Memory safety (C/C++/unsafe Rust) | — | — | — | 787 (#12), 416 (#9), 125 (#20), 120, 121 (#19), 122 (#16) | V15 | lang-rust-c-cpp.md (plus tooling.md for clang-tidy, sanitizers, clippy) |
 | A03 Software Supply Chain Failures: CI/CD pipeline (append CICD-SEC-1..10) | A08 | — | — | 1395, 829, 269 | V15 | supply-chain-and-cicd.md |
 
 Compliance control IDs for each row are in compliance-map.md. Finding format and severity rules are in audit-methodology-and-reporting.md.

@@ -30,13 +30,17 @@ rg -n -g '*.rb' -e '(validates_format_of|format:\s*\{\s*with:|=~|match\??\()\s*/
   -e 'force_ssl\s*=\s*false|config\.hosts\.clear|config\.hosts\s*<<|raise_on_open_redirects\s*=\s*false' \
   -e 'secret_key_base|consider_all_requests_local\s*=\s*true|cookies_serializer\s*=\s*:(marshal|hybrid)' \
   -e 'verify_mode.*VERIFY_NONE|ssl_verifypeer:\s*false' -e 'Digest::(MD5|SHA1)|\brand\(|Random\.rand' .
+
+# Image and document parsers, state shared between requests, native calls
+rg -n -g '*.rb' -g 'Gemfile*' -g '*Dockerfile*' -g '*.y*ml' -e 'variant_processor|ruby-vips|image_processing|mini_magick|rmagick|\.variant\(|Vips::|MiniMagick|libvips|VIPS_BLOCK_UNTRUSTED|block_untrusted|libreoffice|ffmpeg|poppler' -e '^\s*(activestorage|oj|erb) \(' .
+rg -n -g '*.rb' -e '@@\w*(user|tenant|account|request|token)|\$(current|user|tenant)\w*|Thread\.current\[|(mattr|cattr|class_attribute)\w*\s*\(?\s*:\w*(user|tenant|account)' -e 'Fiddle|FFI::|\bffi_lib\b|attach_function' .
 ```
 
 ## Sink table
 
 | Sink / pattern | Vulnerability (CWE) / Brakeman | How an attacker exploits it | Safe replacement |
 |---|---|---|---|
-| `Marshal.load(untrusted)`; `cookies_serializer = :marshal` with leaked `secret_key_base` | Deserialization RCE (CWE-502) / Unsafe Deserialization | Universal gadget chains (e.g. `Gem::Requirement`/`Gem::Installer` chains, ERB `@src`) | JSON; `cookies_serializer = :json`; never Marshal untrusted |
+| `Marshal.load(untrusted)`; `cookies_serializer = :marshal` with leaked `secret_key_base` | Deserialization RCE (CWE-502) / Unsafe Deserialization | Universal gadget chains (e.g. `Gem::Requirement`/`Gem::Installer` chains, ERB `@src`) | JSON; `cookies_serializer = :json`; never Marshal untrusted. Updates do not make it safe: new chains keep appearing, such as the ERB guard bypass (CVE-2026-41316, fixed in erb 4.0.3.1, 4.0.4.1, 6.0.1.1 and 6.0.4) |
 | `YAML.unsafe_load`, `YAML.load` on Psych <4, `permitted_classes:` too broad | Deserialization (CWE-502) / Remote Execution in YAML.load | `--- !ruby/object:Gem::Installer` gadget | `YAML.safe_load(s, permitted_classes: [Date])` or Psych 4+ `YAML.load` (safe by default) |
 | `Oj.load` (default `:object` mode), `JSON.load`/`create_additions: true` | Deserialization (CWE-502) | `{"^o":"SomeClass",...}` / `json_class` instantiates objects | `Oj.load(s, mode: :strict)`; `JSON.parse` |
 | `send(params[:m])`, `public_send`, `try(params[:x])` | Dangerous Send (CWE-470) | `m=destroy`, `m=instance_variable_set`, or `send("system","id")` if args also controlled | Allowlist `ALLOWED = %w[archive publish]; send(m) if ALLOWED.include?(m)` |
@@ -51,6 +55,10 @@ rg -n -g '*.rb' -e '(validates_format_of|format:\s*\{\s*with:|=~|match\??\()\s*/
 | `render inline: params[:t]`, `render params[:page]` | SSTI / LFI (CWE-1336/22) / Dynamic Render Path | `<%= %x(id) %>` as inline ERB; `render "../../config/secrets"` | Fixed templates; allowlist partial names |
 | `ERB.new(params[:tpl]).result(binding)`, `Haml::Template.new { user_src }` | SSTI (CWE-1336) | `<%= %x(id) %>` or `<%= File.read("config/master.key") %>` | Never compile user templates; Liquid (no Ruby eval) for user-authored templates |
 | `render json: @user`, `@user.to_json` | Data exposure (CWE-213) | `as_json` serializes every column: `password_digest`, `otp_secret`, `admin` | Explicit `only:`/serializer/jbuilder with allowlisted fields |
+| Active Storage or `image_processing` with **libvips** on uploads from users: Rails before 7.2.3.2, 8.0.5.1, 8.1.3.1 | Native parser with too many formats (CWE-1188) | The library picks the loader from the content, not the name. A crafted "image" uses a rare loader that reads server files, including the environment and `secret_key_base`, which can lead to code execution (CVE-2026-66066) | Update Rails, libvips 8.13+ and ruby-vips 2.2.1+; until then `VIPS_BLOCK_UNTRUSTED=1` or `Vips.block_untrusted(true)` in an initializer. **Then rotate** `secret_key_base`, the master key and everything in the credentials file, database and storage keys. Do not switch loaders back on with `Vips.block(..., false)` |
+| MiniMagick, RMagick, LibreOffice, ffmpeg, poppler on uploads; `variant(params[:t])` | Native parser, option injection (CWE-787/88) | Rare formats and delegates read files or run programs; chosen options become command arguments | Fixed list of variants; strict ImageMagick `policy.xml`; separate worker without secrets and network, with limits |
+| Current user or tenant in `@@x`, `$x`, `class_attribute`, `Thread.current[...]` | Shared state between requests (CWE-362/488) | Puma reuses threads and shares classes: request B reads or overwrites A's value | `ActiveSupport::CurrentAttributes` (reset for each request), or arguments; in jobs set it anew. Test: two users in parallel, assert no crossover |
+| Native gems and `Fiddle`/FFI fed with outside data | Memory errors in native code (CWE-125/787) | Example: Oj before 3.17.3 returned leftover stack memory for long keys in `:object` mode (CVE-2026-54500) | Update; `mode: :strict`; `lang-rust-c-cpp.md`, "Native code called from safe languages" |
 | `Regexp.new(params[:q])`, nested quantifiers | ReDoS (CWE-1333) | Backtracking stalls a Puma thread | `Regexp.escape`; Ruby 3.2+ `Regexp.timeout = 1.0` and memoized matcher; bounded input |
 | `Net::HTTP`/`Faraday`/`HTTParty` with user URL | SSRF (CWE-918) | `http://169.254.169.254/` or redirect to internal | Allowlist hosts; resolve and block private IPs at connect time (e.g. `ssrf_filter` gem, verify maintenance); no redirects |
 | `send_file("uploads/" + params[:f])` | Path traversal (CWE-22) / File Access | `../../config/master.key` | `File.expand_path` + prefix check; ActiveStorage blobs by signed ID |
@@ -181,5 +189,6 @@ bin/rails routes                         # enumerate endpoints for authz review
 - Regex: model spec `"javascript:x\nhttps://a.com"` invalid.
 - Traversal: `../../config/master.key`, `%2e%2e%2f`, absolute path each return 400/404.
 - IDOR: user A fetching B's record gives 404 (scoped find) or 403 (Pundit).
+- Uploads: a file in a rare image format named `x.jpg` gives an error and no variant; in the console, a blocked libvips loader raises `Vips::Error`.
 - Data exposure/SSTI: request spec asserts `password_digest` absent from JSON; `tpl=<%= 7*7 %>` is never evaluated.
 - CSRF: with `ActionController::Base.allow_forgery_protection = true` in the spec, POST without token raises `InvalidAuthenticityToken`.

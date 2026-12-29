@@ -28,6 +28,10 @@ rg -n -t go -e 'http\.ListenAndServe(TLS)?\(' -e 'ReadHeaderTimeout|ReadTimeout|
   -e 'ssh\.InsecureIgnoreHostKey' -e 'gin\.SetMode\(gin\.DebugMode\)|ShouldBind\(&' \
   -e '_\s*(,\s*_)?\s*:?=\s*[\w.]*(Verify|Validate|Authorize|Authenticate|Check|Can|Parse)\w*\(' \
   -e 'grpc\.NewServer\(|reflection\.Register' -e 'HttpOnly:\s*false|Secure:\s*false' .
+
+# Struct tags that do not hide the field, bodies read without an end check, shared state, native calls
+rg -n -t go -e '(json|xml|yaml):"-,' -e '(json|xml|yaml):"omitempty"' -e 'NewDecoder\([^)]*\)\.Decode\(' -e '^var\s+\w*([uU]ser|[tT]enant|[sS]ession|[tT]oken|[cC]ache)\w*\s|^var\s+\w+\s*=\s*(make\()?map\[' \
+  -e 'import "C"|C\.(CString|GoBytes|GoString|malloc|free)|unsafe\.(Slice|String)\(' -e '\w+,\s*_\s*:?=\s*[\w.]*([fF]ind|[gG]et|[lL]ookup|[lL]oad)\w*\(' .
 ```
 
 ## Sink table
@@ -57,6 +61,11 @@ rg -n -t go -e 'http\.ListenAndServe(TLS)?\(' -e 'ReadHeaderTimeout|ReadTimeout|
 | `http.Cookie` without `Secure/HttpOnly/SameSite` | Session theft (CWE-614/1004) G124 | Sniffed or script-read session cookie | Set all three |
 | `jwt.Parse` keyfunc not checking `t.Method` | JWT alg confusion (CWE-347) | HS256 signed with RSA public key | `jwt.Parse(tok, kf, jwt.WithValidMethods([]string{"RS256"}), jwt.WithAudience(...), jwt.WithIssuer(...))` (golang-jwt v5) |
 | `json.Unmarshal(body, &userModel)` / gin `ShouldBind(&dbStruct)` | Mass assignment (CWE-915) | `{"is_admin":true}` | Separate request struct; `json.Decoder.DisallowUnknownFields()` |
+| Struct field meant to be hidden: no tag, `json:"-,omitempty"`, `json:"omitempty"` | Mass assignment (CWE-915) | No tag: `{"IsAdmin":true}` still sets it by its Go name. `"-,omitempty"` names the key `-`, so `{"-":true}` sets it. `"omitempty"` names the key `omitempty` | Exactly `json:"-"` (the option alone is `json:",omitempty"`); better, a request struct without privileged fields. Test: send all three keys, the field stays unset |
+| One component checks the body, another acts on it; `NewDecoder(r.Body).Decode(&x)` once | Parser differences (CWE-436) | `encoding/json` takes the **last** duplicate key, matches keys without regard to case, and a `Decoder` ignores what follows the first value. The gateway reads `role:user`, the service `role:admin` | Decide and act on the same decoded value; after `Decode` a second `Decode(&struct{}{})` must return `io.EOF`; refuse duplicates where another parser reads the same body |
+| Package variable, or a field of a handler struct, that holds the current user; map written from handlers without a lock | Shared state between requests (CWE-362/488) | Under load request B overwrites A's value: wrong identity or data. Two writers on one map stop the whole process | `context.Context` or arguments; `sync.Mutex`/`sync.Map`; `go test -race` with two users in parallel |
+| Pointer or map used after an ignored `err` (`u, _ := find(id)`, then `u.Role`) | Nil dereference (CWE-476) | A missing row crashes the request; in a goroutine of your own without `recover` it stops the process | Check `err` and `nil`, return early |
+| cgo: `C.CString`, `C.GoBytes(p, n)`, `unsafe.Slice(p, n)` | Memory corruption in native code (CWE-787/125) | A length from input is trusted by the C side | `lang-rust-c-cpp.md`, "Native code called from safe languages" |
 | `unsafe.Pointer`, `reflect.SliceHeader` | Memory safety (CWE-119) G103 | Out-of-bounds read/write | `unsafe.Slice`/`unsafe.String` correctly, or avoid |
 | Missing CSRF on cookie-auth handlers | CSRF (CWE-352) G121 for misused bypass | Cross-site POST | `http.NewCrossOriginProtection()` (Go 1.25+) |
 | `gob.NewDecoder(untrusted)` | Resource exhaustion (CWE-502/400) G709 | Huge/nested structures; gob is not RCE-prone like pickle but is not hardened for hostile input | JSON/protobuf with size limits |
@@ -190,6 +199,7 @@ gosec -fmt sarif -out gosec.sarif ./...           # G1xx-G7xx; G115 int conversi
 govulncheck ./...                                 # reachability-aware SCA against Go vuln DB
 staticcheck ./...
 semgrep --config p/golang --config p/gosec .
+semgrep --config r/trailofbits.go.unmarshal_tag_is_dash.unmarshal-tag-is-dash --config r/trailofbits.go.unmarshal_tag_is_omitempty.unmarshal-tag-is-omitempty .   # wrong struct tags
 codeql database create db --language=go && codeql database analyze db codeql/go-queries:codeql-suites/go-security-extended.qls --format=sarif-latest -o go.sarif
 go vet ./... && go test -race ./...               # data races in auth/session state
 osv-scanner -r .

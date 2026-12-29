@@ -29,17 +29,18 @@ if [ -n "$RG" ] && [ ! -x "$RG" ]; then echo "warning: RECON_RG=$RG is not execu
 
 # ---- build the file list once -------------------------------------------
 # Skipped everywhere: VCS/dependency/build dirs, and this skill's own output
-# (security-audit/, .security-tool-output/) and installed skills (.claude/) so
-# re-runs don't report themselves.
+# (security-audit/, .security-tool-output/), its installed copy and other checkouts
+# under .claude/worktrees, so re-runs don't report themselves. The rest of .claude/
+# is listed: hooks and settings there run when someone opens the repository.
 if [ -n "$RG" ]; then
   MODE="ripgrep"
   # --no-ignore: gitignored files (.env, local keys) matter for a security review.
   "$RG" --files --hidden --no-ignore --null -g '!.git' -g '!node_modules' -g '!vendor' -g '!dist' -g '!build' \
-     -g '!security-audit' -g '!.security-tool-output' -g '!.claude' -g '!*.min.js' 2>/dev/null > "$LIST0"
+     -g '!security-audit' -g '!.security-tool-output' -g '!**/.claude/skills/secure-code-auditor' -g '!**/.claude/worktrees' -g '!*.min.js' 2>/dev/null > "$LIST0"
 else
   MODE="grep"
   find . \( -name .git -o -name node_modules -o -name vendor -o -name dist -o -name build \
-            -o -name security-audit -o -name .security-tool-output -o -name .claude \) -prune \
+            -o -name security-audit -o -name .security-tool-output -o -path '*/.claude/skills/secure-code-auditor' -o -path '*/.claude/worktrees' \) -prune \
        -o -type f ! -name '*.min.js' -print0 2>/dev/null > "$LIST0"
 fi
 # Drop a leading "./" so both modes print the same paths.
@@ -100,7 +101,7 @@ hr "Repository"
 echo "Path: $(pwd)" | clean
 echo "Search engine: $MODE ($(wc -l < "$LIST" | tr -d ' ') files)"
 # Size of the code and configuration a person wrote (lockfiles, images and data left out).
-match_files -i '\.(py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|java|kt|kts|swift|m|mm|go|rb|php|cs|rs|c|cc|cpp|h|hpp|dart|scala|sh|sql|proto|graphql|tf|bicep|ya?ml|html|xml)$' \
+match_files -i '\.(py|js|jsx|mjs|cjs|ts|tsx|vue|svelte|java|kt|kts|swift|m|mm|go|rb|php|cs|rs|c|cc|cpp|h|hpp|dart|scala|sh|bash|ps1|psm1|ex|exs|erl|pl|pm|lua|sol|sql|proto|graphql|tf|bicep|ya?ml|html|xml)$' \
   | grep -v -E '(^|/)(pnpm-lock\.yaml|[^/]*\.lock)$' | LC_ALL=C tr '\n' '\0' > "$TMP/code0"
 code_files="$(LC_ALL=C tr -cd '\000' < "$TMP/code0" | wc -c | tr -d ' ')"
 code_lines=0
@@ -147,14 +148,14 @@ grep -E '(^|/)(package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|pom\
   "$TMP/manifests" | LC_ALL=C tr '\n' '\0' > "$TMP/deps0"
 fw_found=0
 if [ -s "$TMP/deps0" ]; then
-  for pat in '"express"' '"@nestjs/core"' '"next"' '"react"' '"@angular/core"' '"vue"' '"svelte"' '"fastify"' '"koa"' \
+  for pat in '"express"' '"@nestjs/core"' '"next"' '"react"' '"@angular/core"' '"vue"' '"svelte"' '"fastify"' '"koa"' '"electron"' '"@tauri-apps/api"' 'tauri' 'phoenix' \
              'django' 'flask' 'fastapi' 'spring-boot' 'ktor' 'Microsoft.AspNetCore' 'gin-gonic' 'labstack/echo' 'gofiber' 'go-chi/chi' 'gorilla/mux' 'graphql' 'twig/twig' 'phpmailer' \
              'laravel/framework' 'symfony/' 'rails' 'actix-web' 'axum' 'starlette' 'aiohttp' 'tornado' 'grpc' 'spyne' 'zeep' 'okhttp' 'retrofit' 'openai' 'anthropic' 'langchain' 'llama' 'transformers'; do
     if xargs -0 grep -l -i -F -- "$pat" < "$TMP/deps0" >/dev/null 2>&1; then
       echo "  - $pat"
       # Client-side and model libraries say nothing about how the server routes requests.
       case "$pat" in
-        '"react"'|'"vue"'|'"svelte"'|'"@angular/core"'|zeep|okhttp|retrofit|openai|anthropic|langchain|llama|transformers) ;;
+        '"react"'|'"vue"'|'"svelte"'|'"@angular/core"'|'"electron"'|'"@tauri-apps/api"'|tauri|zeep|okhttp|retrofit|openai|anthropic|langchain|llama|transformers) ;;
         *) fw_found=1 ;;
       esac
     fi
@@ -169,7 +170,7 @@ if [ "$fw_found" = 0 ]; then
 fi
 
 hr "Infrastructure-as-code and containers"
-match_files '(Dockerfile|Containerfile|docker-compose[^/]*\.ya?ml|\.tf$|\.tfvars$|\.bicep$|template\.ya?ml$|cloudformation|serverless\.ya?ml|Chart\.yaml|values\.ya?ml|kustomization\.ya?ml|Pulumi\.ya?ml)' | head -40 | clean
+match_files '(Dockerfile|Containerfile|(docker-)?compose[^/]*\.ya?ml|(^|/)daemon\.json$|\.terraform\.lock\.hcl$|\.tf$|\.tfvars$|\.bicep$|template\.ya?ml$|cloudformation|serverless\.ya?ml|Chart\.yaml|values\.ya?ml|kustomization\.ya?ml|Pulumi\.ya?ml)' | head -40 | clean
 echo "Kubernetes manifests:"
 match_files '\.ya?ml$' | LC_ALL=C tr '\n' '\0' > "$TMP/yaml0"
 if [ -s "$TMP/yaml0" ]; then
@@ -180,11 +181,33 @@ if [ -s "$TMP/yaml0" ]; then
   fi | head -20 | clean
 fi
 
+hr "Data stores, proxies and edge (data-stores-and-edge.md)"
+match_files '(^|/)(redis[^/]*\.conf|mongod\.conf|pg_hba\.conf|elasticsearch\.ya?ml|rabbitmq\.conf|nginx[^/]*\.conf|httpd\.conf|haproxy\.cfg|Caddyfile|traefik\.(ya?ml|toml)|envoy[^/]*\.ya?ml|wrangler\.(toml|jsonc?)|vercel\.json|netlify\.toml|firebase\.json|[^/]*\.rules|[^/]*\.zone)$|(^|/)supabase/' | head -30 | clean
+
 hr "CI/CD"
-match_files '(^|/)(\.github/workflows/.*\.ya?ml|\.gitlab-ci\.yml|Jenkinsfile|azure-pipelines\.yml|\.circleci/config\.yml|bitbucket-pipelines\.yml|\.buildkite/)' | head -30 | clean
+match_files '(^|/)(\.github/workflows/.*\.ya?ml|action\.ya?ml|\.gitlab-ci\.yml|Jenkinsfile|azure-pipelines\.yml|\.circleci/config\.yml|bitbucket-pipelines\.yml|\.buildkite/)' | head -30 | clean
 
 hr "Mobile apps"
 match_files '(^|/)(AndroidManifest\.xml|Info\.plist|[^/]*\.entitlements|pubspec\.yaml|app\.json|app\.config\.(js|ts)|Podfile|network_security_config\.xml)$' | head -20 | clean
+
+hr "Desktop apps, browser extensions and local helpers (desktop-and-extensions.md)"
+match_files '(^|/)(src-tauri/|tauri\.conf\.json|electron-builder\.(ya?ml|json|js)|forge\.config\.(js|ts|cjs)|[^/]*\.(iss|nsi|wxs|desktop|service)$|Launch(Daemons|Agents)/)' | head -20 | clean
+match_files '(^|/)manifest[^/]*\.json$' | LC_ALL=C tr '\n' '\0' > "$TMP/manifest0"
+SEARCH_IN "$TMP/manifest0" -l -e '"manifest_version"' | sort | head -10 | clean
+
+hr "Files that run or steer tools when the repo is opened (supply-chain-and-cicd.md 2.6, llm-and-ai-apps.md 14)"
+match_files '(^|/)(\.vscode/[^/]+\.json|[^/]+\.code-workspace|\.?devcontainer[^/]*(/.*)?\.json|\.envrc|\.?mise\.toml|\.gitmodules|\.husky/.+|\.(claude|cursor|codex|gemini|amazonq|kiro)/.+|\.mcp\.json|AGENTS\.md|CLAUDE\.md|GEMINI\.md|SKILL\.md|copilot-instructions\.md)$' | head -40 | clean
+
+hr "Languages with a short guide or none"
+# $1 = label, $2 = ERE on the file name: prints a count and up to 5 names.
+lang_group() {
+  local n; n="$(match_files -i "$2" | wc -l | tr -d ' ')"
+  if [ "$n" -gt 0 ]; then echo "$1: $n"; match_files -i "$2" | head -5 | sed 's/^/  /' | clean; fi
+}
+lang_group "Short guide (lang-shell-sql-other.md)" '\.(sh|bash|zsh|ksh|ps1|psm1|sql|pls|pkb|pks|swift|m|mm|dart|ex|exs|erl|scala|sc|pl|pm|cgi|lua)$'
+lang_group "NOT COVERED, name it in the report's scope section" '\.(sol|vy|ino|dts|dtsi|ld|s|asm|vhd|vhdl|sv)$|(^|/)(Kbuild|Kconfig)$'
+lang_group "No guide: general method only, say 'partly reviewed'" '\.(r|jl|hs|ml|clj|cljs|cr|nim|zig|groovy|f90|cob|cbl|abap|cls|trigger|vb|vba|bas|pas|fs|fsx)$'
+SEARCH -l -e '^[[:space:]/*#]*Plugin Name:' | grep -E '\.php$' | head -5 | sed 's/^/WordPress plugin (lang-php.md): /' | clean
 
 hr "Possible secret files (names only, contents NOT shown)"
 match_files -i '(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.key|id_rsa|id_ed25519|[^/]*\.p12|[^/]*\.pfx|credentials(\.json)?|secrets?\.(ya?ml|json)|service-account[^/]*\.json|\.npmrc|\.pypirc|\.netrc)$' \
@@ -262,6 +285,8 @@ part "agent loop or tool registry (the two tables, section 11)" 'tool_calls|tool
 part "MCP client: consumes servers (section 10)" 'mcp_?servers|StdioClientTransport|StdioServerParameters|tools/list|sampling/createMessage'
 part "MCP server: implements one (section 10)" 'FastMCP|McpServer|@mcp\.tool|tools/call|StreamableHTTPServerTransport'
 part "agent-to-agent endpoint (section 12)" 'well-known/agent|agent_?card|a2a/'
+part "model server (section 15)" 'vllm|sglang|text-generation-inference|llama-server|recv_pyobj'
+part "browser agent (section 16)" 'connect_?over_?cdp|remote-debugging-port|launch_?persistent_?context|browser[-_]use'
 part "plugin or tool-pack loader (section 13)" 'plugins?[._]?(load|install)|(load|install)_?plugin|manifest_?url'
 
 hr "Installed security tools"

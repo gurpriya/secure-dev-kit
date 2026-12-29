@@ -111,13 +111,18 @@ Absence of a control does not show up as a sink. Check explicitly:
 
 ## Verify (avoid false positives) (SKILL phase 8)
 A finding is reportable only if you can state all three:
-1. **Reachability**: the code runs in production configuration (not dead code, not test-only, not behind a disabled feature flag, route actually mounted).
+1. **Reachability**: the code runs in production configuration (not test-only, not behind a disabled feature flag, route actually mounted). Shipped code that nothing calls today is still reported, by the "Code nobody calls" rule below.
 2. **Attacker control**: the attacker you name (unauthenticated user, any authenticated user, tenant user, malicious PR author, poisoned document) can influence the source, with the shape needed to exploit.
 3. **No effective control on the path**: no parameterization, type coercion (`int(id)`), allow-list, framework auto-escape, upstream middleware, DB constraint or RLS that neutralizes it.
 
 Common false-positive traps: ORM methods that are already parameterized; `int()`/UUID parsing that kills injection; React text interpolation (auto-escaped); global middleware that enforces auth (check the router config); `verify=False` only in a test helper; secrets that are documented examples/placeholders; IaC for a sandbox module never instantiated. Also traps in the other direction (false negatives): authorization in middleware that matches paths by prefix (`/admin` vs `/Admin`, trailing slash, `;`); framework defaults turned off in a config file you have not opened.
 
 Where useful and safe, prove it with a **local unit/integration test** that sends the payload. Never exploit live systems. In `full` and `pr` runs stay static: do not import or run the project's code unless the user already allowed running it. Write the reproduction down as the planned test (the "Proof" column of `FIX_PLAN.md` and the finding's `planned_test`) and run it in `fix`, where permission is asked. If an existing test asserts the insecure behaviour (it expects the 200 that should be a 403), name that test in the finding's write-up in one line; changing it is `fix` work (safe-fix protocol 7). Timing a regex or parsing a file on a copy outside the repo is not running project code. Neither is a **one-line experiment that uses no project code and no project files**, run in an empty temporary directory, to settle how the runtime or a standard tool behaves (does `execFile` look a bare command name up in the `PATH` you pass in `env`? does `git fetch` accept an option where a ref is expected?). Use it when a finding hinges on such a fact; without it, rate the finding `likely` and name the fact in the rationale.
+
+**Code nobody calls (one rule, used everywhere in this skill).**
+- Your own shipped code with a weakness that no route, job or tool reaches today: report it, `low`, `possible`, "not connected yet", and say which severity it gets once it is connected.
+- A dependency with a known flaw whose vulnerable function you never call: `low`; status `mitigated` with the evidence, and upgrade anyway. `false_positive` only when the vulnerable part is not installed or not shipped at all.
+- Tests, samples and code that never ships: no finding; one line under "Reviewed and judged safe".
 
 **Confidence levels** (these are the `confidence` values in findings.json)
 | `confidence` | Meaning |
@@ -206,7 +211,7 @@ Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or m
 - **High**: IDOR returning any customer's invoices to any logged-in user; SSRF reaching IMDSv1; mass assignment that changes a price or discount; stored XSS in an admin-viewed field; an agent whose tools read the caller's tenant data and render markdown images, steered by a document the user uploads.
 - **Medium**: reflected XSS requiring a click with CSP partially mitigating; missing rate limit on login (credential stuffing); open redirect used in OAuth flow; verbose stack traces exposing internals; known-CVE dependency with plausible but unconfirmed reachability.
 - **Low**: missing `HttpOnly` on a non-session cookie; `X-Powered-By` disclosure; weak hash used for non-security cache keys flagged by a scanner; missing HSTS `preload`.
-- **Info**: defence-in-depth suggestions; ASVS documentation requirements needing manual verification; unreachable vulnerable code paths worth cleaning up.
+- **Info**: defence-in-depth suggestions; ASVS documentation requirements needing manual verification; a weakness in code that never ships.
 
 **Optional CVSS v4.0** (FIRST spec). Always label the nomenclature: `CVSS-B` (Base only), `CVSS-BT`, `CVSS-BE`, `CVSS-BTE`. Base metrics: AV, AC, AT (attack requirements, new), PR, UI, VC/VI/VA (vulnerable system), SC/SI/SA (subsequent systems, replacing v3 "Scope"). Threat: E (Attacked/POC/Unreported). Example: `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N` (CVSS-B). Bands: None 0.0; Low 0.1–3.9; Medium 4.0–6.9; High 7.0–8.9; Critical 9.0–10.0. Compute the numeric score with the FIRST calculator; do not guess it (MacroVector scoring is not linear). CVSS is not a risk score: regulatory and monetary impact are outside CVSS, which is why likelihood × impact stays primary.
 

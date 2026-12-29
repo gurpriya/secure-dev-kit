@@ -67,6 +67,8 @@ Config: `.gitleaks.toml` with `[extend] useDefault = true` plus a narrow `[allow
 
 CI pinning caveat: TruffleHog and Gitleaks README examples use `@main`/`@vN`. Pin the actions to full SHAs (see supply-chain-and-cicd.md) and use `fetch-depth: 0` so history is scanned.
 
+History caveat: `gitleaks git` reads only commits your clone can reach. Commits removed by a force-push can still be opened on GitHub by their hash, in forks and in pull requests. Ask whether history was ever rewritten; for public repos Truffle Security's `force-push-scanner` lists such commits from public push-event data. Its `--scan` option verifies secrets live, so leave that off and scan the listed commits with `--no-verification`.
+
 ## 2. Regex families (detection anchors only; confirm exact lengths against current gitleaks default rules: verify)
 
 In this table and in §3, `\|` is a markdown escape: write a plain `|` in the real regex or `grep -E` command.
@@ -97,12 +99,12 @@ In this table and in §3, `\|` is a markdown escape: write a plain `|` in the re
 | Git history | Deleting the file in a later commit leaves it in every clone/fork; attackers mine public history at scale within minutes of a push | `gitleaks git`; `git log -p -S 'AKIA'`; `git log --all --diff-filter=D --name-only` |
 | `.env`, `config/*.local.*` | Committed by accident or `.gitignore` added too late | `git ls-files \| grep -E '(^\|/)\.env($\|\.)'` (excluding `.env.example`) |
 | Dockerfiles / image layers | `ARG`/`ENV` persist in image history; `COPY . .` copies `.env`, `.git`, `.npmrc`; deleting in a later `RUN` leaves it in a lower layer | `grep -nE '^(ARG\|ENV) .*(KEY\|TOKEN\|SECRET\|PASS)'`; check `.dockerignore`; `docker history --no-trunc`; `trufflehog docker` |
-| CI config and logs | Secrets echoed (`set -x`, `env`, `printenv`, debug flags); structured JSON secrets not masked; tj-actions dumped secrets to public logs | `grep -nE 'set -x\|printenv\|env \|ACTIONS_STEP_DEBUG\|echo .*secrets\.'` in workflows; secrets hard-coded in `env:` blocks |
+| CI config and logs | Secrets echoed (`set -x`, `env`, `printenv`, debug flags); structured JSON secrets not masked; `secrets: inherit` and `toJSON(secrets)` hand out all of them (supply-chain-and-cicd.md §7.11); tj-actions dumped secrets to public logs | `grep -nE 'set -x\|printenv\|env \|ACTIONS_STEP_DEBUG\|echo .*secrets\.'` in workflows; secrets hard-coded in `env:` blocks |
 | Frontend env vars and bundles | `NEXT_PUBLIC_*`, `VITE_*`, `REACT_APP_*`, `NUXT_PUBLIC_*`, `EXPO_PUBLIC_*`, `PUBLIC_*` (SvelteKit/Astro) are **inlined into the JS bundle** and public by design. Also: server-only modules imported into client components, webpack `DefinePlugin`/`process.env` spread into the bundle, published source maps. Attacker: open DevTools → Sources, or `curl` the chunk and grep | `grep -rnE '(NEXT_PUBLIC\|VITE\|REACT_APP\|NUXT_PUBLIC\|EXPO_PUBLIC)_[A-Z_]*(SECRET\|PRIVATE\|SERVICE_ROLE\|_KEY\|TOKEN\|PASSWORD)'`; scan `dist/`, `.next/static`, `build/`, `*.map` |
 | Mobile apps | APK/IPA are trivially unpacked (`apktool`, `jadx`, `strings`); obfuscation, NDK `.so` storage or "encrypted" strings only slow this down, and runtime hooking (Frida) reads keys from memory | check `android/app/src/main/res/values/*.xml`, `BuildConfig`, `ios/**/Info.plist`, `*.xcconfig`, `gradle.properties`, `google-services.json`, RN/Flutter bundles. **Any** secret shipped in an app is public: move privileged calls to a backend, issue per-user short-lived tokens, and use App Attest / Play Integrity only as abuse friction |
 | IaC | Terraform `default =` on secret variables; `terraform.tfstate` committed (stores secrets in cleartext); `*.tfvars` | `git ls-files \| grep -E 'tfstate\|\.tfvars$'`; Lambda env (CKV_AWS_45) |
 | Kubernetes / Helm | `kind: Secret` with base64 `data:` committed (base64 is not encryption); `values.yaml` passwords | `grep -rn 'kind: Secret'`; prefer Sealed Secrets/SOPS/External Secrets |
-| Notebooks, tests, fixtures, docs | Real keys pasted "temporarily"; cell outputs | scan `*.ipynb` including outputs; `tests/fixtures/` |
+| Notebooks, tests, fixtures, docs | Real keys pasted "temporarily"; cell outputs | scan `*.ipynb` including outputs, `.ipynb_checkpoints/` and IPython `history.sqlite`; `tests/fixtures/`. Fix: rotate anything printed, clear outputs (`jupyter nbconvert --clear-output`, or an `nbstripout` hook), ignore the checkpoint folder |
 | Package publish config | `.npmrc` with `_authToken=`, `.pypirc`, `~/.m2/settings.xml`, `nuget.config` with `ClearTextPassword` | `grep -rn '_authToken\|password =\|ClearTextPassword'` |
 | Logs, errors, telemetry | App logs request headers, connection strings or full env on crash; tokens in URLs end up in access logs, proxies and Referer; error trackers/APM (Sentry, Datadog) capture request bodies and env; CI logs. Attacker with log or dashboard access (often far wider than prod access) harvests them | `logger.*(headers\|authorization\|password\|token)`; handlers dumping `process.env`/`os.environ`; tracker `sendDefaultPii`/`send_default_pii`, `beforeSend` without scrubbing; secrets in query strings. Logging rules: web-frontend-and-middleware.md §16 |
 
@@ -187,6 +189,7 @@ Prefer: no secret (workload identity) > short-lived dynamic secret > managed sec
 *.tfvars
 !example.tfvars
 .npmrc
+.ipynb_checkpoints/
 ```
 ```yaml
 # .pre-commit-config.yaml (pin rev to a tag+SHA you have verified)
@@ -202,6 +205,7 @@ Commit `.env.example` with placeholders only. Add `.dockerignore` excluding `.en
 
 ## 8. Auditor checklist
 - [ ] Full-history scan run (`gitleaks git --redact` and/or `trufflehog git --no-verification`), output in `.security-tool-output/`; live verification only with explicit user authorization; results triaged (live-looking / test / false positive).
+- [ ] Asked whether history was ever rewritten; commits left behind on the host checked. Notebook outputs cleared.
 - [ ] Working tree, built artifacts (`dist/`, `.next/`, `build/`), and container images scanned.
 - [ ] No secrets in frontend-public env prefixes (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `EXPO_PUBLIC_`, `NUXT_PUBLIC_`), client bundles, source maps or mobile apps (privileged calls go through a backend).
 - [ ] No `ARG`/`ENV` secrets in Dockerfiles; BuildKit secret mounts used; `.dockerignore` excludes secret files.

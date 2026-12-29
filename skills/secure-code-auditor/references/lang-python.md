@@ -46,6 +46,9 @@ rg -n -t py -e '\b(next|target|dest|destination|return_?to|redirect_?(to|url)?|g
   -e '\.get\(\s*["\x27]\w*(SECRET|KEY|TOKEN|PASSWORD|PASSWD)\w*["\x27]\s*,\s*["\x27][^"\x27]+' .
 rg -n -t py -e 'DEBUG\s*=.*(get|getenv|env)\([^)]*,\s*["\x27]?(1|[Tt]rue|on|yes)' -e 'SECRET_KEY\s*=.*(get|getenv|env)\([^)]*,\s*["\x27]' -e 'get_host\(\)|build_absolute_uri\(|HTTP_HOST|X_FORWARDED_HOST' .   # unsafe defaults; Host-header-built links (reset emails)
 rg -n -t py -e '\b\w*(template|tmpl|fmt|format_?str|pattern|message|msg|text|subject|body)\w*\.format(_map)?\(' -e '(request|params|args|form|data|payload)[^\n]{0,40}\.format(_map)?\(' .   # format string from a variable: can a user write the text BEFORE .format? (CWE-134)
+# Shared state between requests, native parsers and native calls, formula evaluators, rich ORM fields, single-member tar extraction
+rg -n -t py -e '^\s*global\s+\w*([uU]ser|[tT]enant|[rR]equest|[tT]oken|[sS]ession)' -e '^_?(current|active)_\w+\s*(:[^=]+)?=|threading\.local\(' -e 'Image\.open\(|pyvips|wand\.image|cairosvg|cv2\.imread|\bffmpeg\b|soffice|\bgdal\b' -e 'ctypes\.|\bcffi\b|ffi\.cdef' \
+  -e 'simpleeval|asteval|RestrictedPython|safe_eval|numexpr|\.eval\(\s*[a-z_]\w*\s*[,)]' -e 'RasterField|GDALRaster\(' -e '\b(tar|tf|t)\w*\.extract\(' .
 ```
 
 ## Sink table
@@ -63,12 +66,12 @@ rg -n -t py -e '\b\w*(template|tmpl|fmt|format_?str|pattern|message|msg|text|sub
 | `raw(f"...")`, `extra(where=[...])`, `RawSQL(f...)`, `cursor.execute(f"...")`, SQLAlchemy `text(f"...")` | SQL injection (CWE-89) | `' UNION SELECT password FROM auth_user--` | ORM filters; `raw("... %s", [x])`; `text("... :x").bindparams(x=x)` |
 | `order_by(request.GET['sort'])`, dynamic column names | SQL injection / info leak (CWE-89) | `sort=password` sorts by hidden column (oracle) | Allowlist of column names |
 | stdlib `xml.etree`/`minidom`/`sax`; `lxml` with entity resolution | Entity-expansion DoS (CWE-776); XXE (CWE-611) | stdlib does not fetch external entities by default but expands internal ones (billion laughs with older expat); lxml resolved external entities by default before 5.x (verify version); `xml.sax` with `feature_external_ges=True` is XXE | `defusedxml.ElementTree.fromstring(s, forbid_dtd=True)`; lxml `XMLParser(resolve_entities=False, no_network=True, load_dtd=False)` |
-| `tarfile.extractall()` without filter; manual zip extraction `open(os.path.join(dest, info.filename), 'wb')` | Path traversal / zip-slip (CWE-22), bombs (CWE-409) | Member `../../home/app/.ssh/authorized_keys` or symlink to `/` | `tar.extractall(dest, filter='data')` (3.12+, backported to security releases; default in 3.14; keep Python patched, 2025 releases fixed filter bypasses); `zipfile.extractall` already strips `..`/absolute names, so flag hand-rolled extraction; cap total size |
+| `tarfile.extractall()` without filter; manual zip extraction `open(os.path.join(dest, info.filename), 'wb')` | Path traversal / zip-slip (CWE-22), bombs (CWE-409) | Member `../../home/app/.ssh/authorized_keys` or symlink to `/` | `tar.extractall(dest, filter='data')` (3.12+, backported to security releases; default in 3.14) is needed **but not enough**: Python's own documentation says no filter blocks everything, and crafted links got past it again in 2025 and 2026. For archives from outside also refuse every link, extract into a new empty folder, use `extractall` and not `extract`, and keep Python patched (see the snippet below); `zipfile.extractall` already strips `..`/absolute names, so flag hand-rolled extraction; cap total size |
 | `send_file(user_path)`, `open(os.path.join(base, user))`, `FileResponse(path)` | Path traversal (CWE-22) | `../../etc/passwd`; `os.path.join("/srv", "/etc/passwd")` returns `/etc/passwd` (same for `Path(base) / x`) | `flask.send_from_directory`/`werkzeug.utils.safe_join`; `p = (base / x).resolve(); p.is_relative_to(base.resolve())` (3.9+) |
 | `redirect(request.args["next"])`, `RedirectResponse(next)` | Open redirect (CWE-601) | `next=//evil.com` | Django `url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()}, require_https=True)`; else same-origin relative-path check |
 | `requests.get(user_url)`, `urlopen(user_url)` | SSRF (CWE-918) | `http://169.254.169.254/...`, `file:///` via urllib | Scheme+host allowlist, resolve-then-block private IPs, `allow_redirects=False`, timeout |
 | `requests/httpx(..., verify=False)`, `ssl._create_unverified_context` | Cert validation off (CWE-295) | MITM steals tokens | Default `verify=True`; custom CA bundle path |
-| `tempfile.mktemp()` | Temp-file race (CWE-377) | Attacker pre-creates/symlinks the name | `tempfile.NamedTemporaryFile()`, `mkstemp()`, `TemporaryDirectory()` |
+| `tempfile.mktemp()` | Temp-file race (CWE-367) | Attacker pre-creates/symlinks the name | `tempfile.NamedTemporaryFile()`, `mkstemp()`, `TemporaryDirectory()` |
 | FastAPI returning ORM object without `response_model`, or `response_model=UserInDB` | Data exposure (CWE-213) | Response includes `hashed_password`, `is_admin`, tenant IDs | Separate output schema `response_model=UserOut` (only public fields); DRF serializer with explicit `fields` |
 | `assert user.is_admin` as a security check | Check removed with `python -O` (CWE-617) | Optimized deploy skips the check | `if not ...: raise PermissionDenied` |
 | `token == request.headers[...]` | Timing side channel (CWE-208) | Byte-wise secret guessing | `hmac.compare_digest(a, b)` |
@@ -78,6 +81,11 @@ rg -n -t py -e '\b\w*(template|tmpl|fmt|format_?str|pattern|message|msg|text|sub
 | `DEBUG=True`, `app.run(debug=True)` | Info leak / RCE (CWE-489/215) | Werkzeug debugger console = Python shell (PIN can be derived) | `DEBUG=False`; never expose Werkzeug debugger |
 | `random` for tokens | Weak PRNG (CWE-338) | Mersenne Twister state recoverable from 624 outputs; predict reset tokens | `secrets.token_urlsafe(32)` |
 | `user_text.format(obj=x)`, `user_text % data`, `logging` or translation templates edited by users | Format string (CWE-134) | `{obj.__class__.__init__.__globals__}` prints settings and keys; `{:>999999999}` fills the memory | The format text comes from the code; user text is only a value. Templates for users: `string.Template.safe_substitute` with a fixed set of plain strings |
+| Request or user data in a module variable, class attribute, singleton field, or a `threading.local` under async | Shared state between requests (CWE-362/488) | No crafted input needed: under load, request B overwrites what A stored and A gets B's identity or data | `contextvars.ContextVar`, `flask.g`, `request.state`, or pass it as an argument. Test: two users in parallel, assert no crossover |
+| Formula, filter or workflow text from users run by `simpleeval`, `asteval`, `RestrictedPython`, or `eval` with a trimmed `__builtins__` | Sandbox escape (CWE-94/693) | A language feature the filter forgot leads to `object` or an import, then to code with the server's rights. Such filters are bypassed again and again | A small language with a fixed list of functions (JSONLogic, CEL), or a separate container without secrets and network. Treat "may edit a workflow" as "may run code": limit and log that role |
+| `Image.open(upload)`, `pyvips`, `wand`, `cairosvg`, `cv2.imread`, ffmpeg, LibreOffice, GDAL | Native parser with too many formats (CWE-1188/787) | The library picks the format from the content, not the name; a rare one reads files or corrupts memory with the web process's rights | `Image.open(f, formats=["PNG", "JPEG"])`; block untrusted loaders (libvips 8.13+: `VIPS_BLOCK_UNTRUSTED=1`; ImageMagick `policy.xml`); convert in a separate process without secrets and network, with limits on memory and time; note the native version in the wheel or base image |
+| Request JSON set on a rich model field (GeoDjango `RasterField`, geometry, file, custom type) | Structured value where a simple one is expected (CWE-73/915) | A dictionary describes a file to create, and the library writes it at the attacker's path (Django CVE-2026-124827, fixed in 6.1.4, 6.0.11, 5.2.20) | Serializer declares the exact type and refuses objects; patch |
+| `ctypes`, `cffi` called with lengths or buffers from input | Memory corruption in native code (CWE-787/125) | A wrong length is trusted by the C side | `lang-rust-c-cpp.md`, "Native code called from safe languages" |
 
 ## Key classes: vulnerable vs fixed
 
@@ -133,7 +141,10 @@ tree = ET.fromstring(data, forbid_dtd=True)
 # Vulnerable
 tarfile.open(f).extractall(dest)
 # Fixed (Python 3.12+, or patched 3.8-3.11)
-with tarfile.open(f) as t: t.extractall(dest, filter="data")
+with tarfile.open(f) as t:
+    members = t.getmembers()                          # also cap len(members) and sum(m.size for m in members)
+    if any(not (m.isfile() or m.isdir()) for m in members): raise ValueError("links and devices not accepted")
+    t.extractall(dest, members=members, filter="data")  # dest: new, empty, from tempfile.mkdtemp()
 # manual zip extraction: if not (Path(dest)/m).resolve().is_relative_to(Path(dest).resolve()): raise ValueError(m)
 ```
 
@@ -281,7 +292,7 @@ modelscan -p model.pkl                  # scan pickle/torch/h5 model files (Prot
 - SSTI: send `{{7*7}}` and assert response contains the literal `{{7*7}}`, not `49`.
 - SQLi: Django test client with `' OR '1'='1` returns 0 rows; `assertNumQueries` plus checking `connection.queries` shows `%s` params.
 - XXE: parse a doc with an external entity to a local temp file; expect `defusedxml.DTDForbidden`.
-- Tar/zip: craft archive with `../evil` and symlink members; assert `tarfile.OutsideDestinationError`/`AbsoluteLinkError` or explicit rejection, and nothing written outside `dest`.
+- Tar/zip: craft archive with `../evil` and symlink members; assert `tarfile.OutsideDestinationError`/`AbsoluteLinkError` or explicit rejection, and nothing written outside `dest`. Add an archive whose links all stay inside `dest`: it must be refused too.
 - Mass assignment/IDOR: user A PATCHes user B (403) and sends `role` (422 from `extra="forbid"`).
 - Settings: CI runs `manage.py check --deploy --fail-level WARNING`.
 - Data exposure: API test asserts response JSON keys equal the `UserOut` field set (no `hashed_password`).
