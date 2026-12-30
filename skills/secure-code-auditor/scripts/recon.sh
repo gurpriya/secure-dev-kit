@@ -70,7 +70,7 @@ TEST_RE='(^|/)(tests?|__tests__|specs?|e2e|fixtures?|__mocks__)/|(^|/)test_[^/]*
 # Reads "path:line:text" lines, leaves test files out, and prints them per folder:
 # a count for every folder, then its first lines. Folders that only hold services
 # (services/, apps/, packages/ ...) are split one level deeper. One folder alone gets
-# 60 lines, several get 25 each, so that one service cannot hide the others.
+# 200 lines, several get 25 each, so that one service cannot hide the others.
 by_folder() {
   cut -c1-300 | LC_ALL=C awk -v test_re="$TEST_RE" '
     {
@@ -85,7 +85,7 @@ by_folder() {
       line[dir, ++count[dir]] = $0
     }
     END {
-      max = (dirs > 1) ? 25 : 60
+      max = (dirs > 1) ? 25 : 200
       for (i = 1; i <= dirs; i++) {
         dir = order[i]
         printf "%s: %d\n", dir, count[dir]

@@ -103,10 +103,11 @@ Run available scanners (tooling.md) and grep for framework opt-outs (`dangerousl
 ## Missing-control review (SKILL phase 7)
 Absence of a control does not show up as a sink. Check explicitly:
 - AuthZ on **every** handler and every HTTP method; ownership/tenant predicate on every object fetch.
+- The table "Compare the pairs" in `access-control-and-apis.md` §7, row by row: no search finds these flaws.
 - CSRF on state-changing cookie-authenticated routes; CORS policy.
 - Rate limits on login, OTP, reset, signup, expensive endpoints; pagination caps.
 - Security headers/CSP; cookie flags.
-- Audit logging on auth, admin, sensitive-data access.
+- Audit logging on auth, admin, sensitive-data access and every bulk export.
 - Encryption of sensitive columns; TLS verification on clients.
 - Error handling that fails closed; transactions around multi-step state changes.
 
@@ -139,7 +140,7 @@ Report `possible` items in their own report section ("Needs verification") and k
 ## Severity rating (SKILL phase 9)
 Primary rating = **Likelihood × Impact**, adjusted for context. CVSS v4.0 is optional and secondary. The result is the `severity` value in findings.json: `critical`, `high`, `medium`, `low` or `info` (the matrix's "Info/Low" cell means pick one and justify it).
 
-**Likelihood** (H/M/L): High = unauthenticated or any-user, internet-facing, automatable, no special conditions. Medium = requires an account, a specific role, user interaction, or non-default config; also a race that any logged-in user can win reliably by sending requests in parallel (no lock, no unique constraint), and a fallback secret that is used whenever one environment variable is missing. Low = requires admin/insider, local access, a narrow race window that needs many attempts or luck, or chained bugs.
+**Likelihood** (H/M/L): High = internet-facing, automatable and no special conditions, for a visitor without login **or** any account a stranger can simply open (free sign-up). Medium = requires an account that somebody has to grant, a specific role, user interaction, or non-default config; also a race that any logged-in user can win reliably by sending requests in parallel (no lock, no unique constraint), and a fallback secret that is used whenever one environment variable is missing. Low = requires admin/insider, local access, a narrow race window that needs many attempts or luck, or chained bugs.
 **Impact** (H/M/L): High = RCE, full DB read/write, auth bypass/account takeover, cross-tenant access, PAN/PHI/credential exposure at scale, money movement. Medium = limited data exposure, single-user takeover requiring interaction, stored XSS in a low-privilege area, DoS of one feature. Low = information leaks aiding other attacks, missing hardening with no direct exploit.
 
 | | Impact H | Impact M | Impact L |
@@ -150,12 +151,20 @@ Primary rating = **Likelihood × Impact**, adjusted for context. CVSS v4.0 is op
 
 Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or mass exploitability (wormable, automatable). The regulated-data adjustment applies **once** per finding: when Impact is already High because of the health or card data, or when an anchor or rule below already names sensitive records (the by-ID rule, for example), it has been used. Adjust **down** for internal-only exposure or privileged-auth requirements. State the rationale in one sentence.
 
+**Critical check (do this for every finding before you write `critical`).** `critical` means "stop other work today". Impact is High enough for it only when the attacker ends with one of these four:
+1. **control:** code execution, an administrator or support account, or any account they choose;
+2. **bulk data:** sensitive records of many people or tenants, in one request or by a simple loop that nothing stops;
+3. **unlimited money:** a gain they can repeat without a ceiling (minted balance, claims paid at any amount, goods at a price they choose);
+4. **live secrets** that give one of the above.
+
+Otherwise the ceiling is `high`: one record or one person at a time, a gain capped by one bill, coupon or visit, a condition the attacker cannot bring about (a victim must act, the target must have used a certain feature), or data of little sensitivity (numbers and amounts without names). Write the matching number in the rationale ("critical: 3, unlimited money"). The fixed anchors (†) and the rules below already passed this check. When more than about a quarter of all findings are critical, go through them once more against this list; keep those that pass, there is no quota. In the report, order the criticals by what to fix first.
+
 **Anchors and the matrix.** The anchors in SKILL.md ("Severity quick guide") and the calibration examples below are worked examples of this matrix for the common case. When your likelihood or impact differs from the common case (the race needs a narrow window and the gain is capped; the IDs are random; the service is internal only), the matrix wins: rate by the matrix and say why in the one-line rationale. Never pick the anchor silently when the matrix disagrees.
 
 **Fixed anchors (†).** Two auditors can read the matrix differently for these common cases ("needs an account", "needs a tap"), so the rating is decided here. Use it as written; the matrix does not override it.
 | Case | Rating |
 |---|---|
-| Mass assignment | critical when an ordinary account can make itself an administrator of a tenant or of the platform; high for price and lesser fields (a checkout that charges the amount the client sends is a different case and stays critical) |
+| Mass assignment | critical when an ordinary account can make itself an administrator of a tenant or of the platform; high for price, balance and approval fields (a checkout that charges the amount the client sends is a different case and stays critical); medium for fields with a small effect (place in a queue, display settings) |
 | Predictable password-reset codes | critical when an administrator account can be taken over without login; otherwise high |
 | Authentication skipped for a whole class of methods (for example all gRPC streams, or every path under one prefix) | critical when it exposes other tenants' sensitive records; otherwise by the matrix |
 | File read without login that reaches secrets, XXE included | critical |
@@ -165,12 +174,13 @@ Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or m
 **Rules for cases the anchors leave open** (multi-tenant services especially):
 - **A non-secret identifier is not a barrier.** A project, tenant or record ID that appears in URLs, links, logs, webhooks or other users' screens does not lower likelihood, however random it is: rate an endpoint whose only precondition is knowing such an ID as unauthenticated. Only a value that is generated as a secret, never shown to others and compared as a credential counts as one.
 - **The lowest role counts as "any user".** If the lowest role of any tenant (viewer, free sign-up, guest) can read live secrets or the platform's config with secrets in it, that is **critical**, the same as "without login": anyone can get that role.
+- **From a granted role to administrator of the same tenant** (a locum who passes every role check, a read-only API key that works as the admin who made it): **high**, because somebody had to grant the first role. Critical when anyone can sign up for the starting role, or when it reaches other tenants or the platform.
 - **A mass dump that needs a high role in the caller's own tenant.** One request by a tenant owner or admin that returns many *other* tenants' records is **critical** when tenants are customers, because every customer has an owner and the role is no barrier between tenants. It is **high** only when that role is held by the platform's own staff alone (likelihood M: a specific internal role; impact H).
 - **A tenant role reaching the shared host or other tenants is critical.** In a multi-tenant service, any tenant role, tenant admin and owner included, that gains code execution on the shared host, platform secrets, or other tenants' data in bulk has crossed the boundary the platform exists to keep: rate the impact as if the caller were unauthenticated. The "already-authorized operator gains nothing" reduction applies only to operators of the platform itself or to a single-tenant deployment. Single records fetched by ID follow the IDOR rule below.
 - **Critical only under a non-default configuration.** Rate for the configuration the repo ships (defaults in code, the sample env file, compose or Helm values) and say so: "high as shipped; critical when `X` is enabled". When the deciding setting is not visible at all, rate for the setting that makes it exploitable, set confidence `likely`, and name the setting in the rationale.
 - **Confidence does not lower severity.** `likely` says how sure you are, not how bad it would be. Never drop a severity level because one link is inferred; state the unknown in the rationale and in `status_reason`.
 
-**By-ID access to other people's records (IDOR).** High by default. Critical only when all three hold: the IDs can be enumerated (sequential or guessable), nothing throttles enumeration, and the records are sensitive or span tenants. Any one missing: high. Access by number through a model that has a limit on calls counts as throttled.
+**By-ID access to other people's records (IDOR).** High by default. Critical only when all three hold: the IDs can be enumerated (sequential or guessable), nothing throttles enumeration, and the records are sensitive or span tenants. Any one missing: high. Access by number through a model that has a limit on calls counts as throttled. An ID or link the attacker first has to compute or prepare (many uploads, a matching number) counts as enumerable only when that work can be scripted for any victim; otherwise high.
 
 **Classes the short guide does not spell out**
 | Class | Rating | Why |
@@ -184,13 +194,14 @@ Adjust **up one level** for regulated data (PAN, PHI, special-category PII) or m
 | Missing security headers (CSP, HSTS, `nosniff`, frame options), flags on a non-session cookie | low | hardening, no direct exploit |
 | Money race (double spend, double refund) | high when parallel requests win reliably; medium when the window is narrow and the gain capped | see Likelihood |
 | Fallback secret in code (`env or 'changeme'`) | high; critical when the deployment files show the variable is not set | see Likelihood |
+| Cross-site request forgery | medium; high when the request moves money, changes a role, password or address, or deletes data | the victim must visit a page (L M) |
 | Weak password hashing | medium | needs a database leak first (L), impact H |
 
 **Agent and LLM findings.** "Untrusted content" is text the developer and the signed-in user did not write: an inbound email, a web page, a knowledge-base upload, an MCP tool description or result, a record another party wrote. Rate by what a steered model can make a tool do and whether a person stands in between.
 | Finding | Rating | Why |
 |---|---|---|
 | Untrusted content can drive a tool that runs code, moves money, changes roles or sends data out, with no human in between (unattended agent, auto-ingested document, auto-loaded remote tool) | critical | the attacker needs no account: L H, I H |
-| Same, but a signed-in user has to paste or open the content first; or the reachable tools are read-only within the caller's tenant | high | needs interaction, or impact is bounded |
+| Same, but a signed-in user has to paste or open the content first (a clinician who opens the patient's message, an agent who asks for a summary); or the reachable tools are read-only within the caller's tenant | high | needs interaction, or impact is bounded |
 | Code execution through a tool, a plugin or a configured command (`eval`, shell, unsafe deserialization, file write into code, plugin code in the host process, a stdio `command` from tenant config) | rate as the underlying sink: critical when any ordinary role can type the input, and critical when any tenant role (admin and owner included) reaches the shared host of a multi-tenant service; high or lower by the matrix only when an operator of the platform itself, or the single tenant of a single-tenant deployment, must type it and gains nothing they did not have | the model adds no barrier; it is a route to the sink |
 | Agent-to-agent or trigger endpoint that starts a run with tools for an unauthenticated or self-described caller | critical; high only when the run it starts is read-only inside one tenant and the caller cannot choose its user or role | no account needed; a known project ID is not a secret |
 | Model output dispatched to internal functions, or a model plan merged into config, that can grant approvals, raise budgets or re-enable a blocked action | as the action it unlocks: critical when untrusted content can reach it and the action deploys, pays or runs code; else high | the control the design relied on is gone |
