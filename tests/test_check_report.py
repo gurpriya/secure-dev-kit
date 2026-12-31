@@ -25,6 +25,7 @@ REPORT = """# Security Audit Report: demo
 ### SCA-2026-002: B
 - **Fix:** do y
 ## 7. Residual risk
+## 8. Run log
 """
 
 
@@ -52,6 +53,11 @@ class CheckReport(unittest.TestCase):
     def test_complete_report_passes(self):
         rc, out = self.run_check(self.both())
         self.assertEqual(rc, 0, out)
+
+    def test_run_log_is_required(self):
+        rc, out = self.run_check(self.both(), report=REPORT.replace("## 8. Run log\n", ""))
+        self.assertEqual(rc, 1)
+        self.assertIn('no "Run log" section', out)
 
     def test_finding_absent_from_report(self):
         rc, out = self.run_check(self.both() + [finding(3)], plan="SCA-2026-001 SCA-2026-002 SCA-2026-003")
@@ -95,7 +101,7 @@ class CheckReport(unittest.TestCase):
         ids = [f"SCA-2026-{i + 1:03d}" for i in range(len(rows))]
         table = "## 4. Findings summary\n| ID |\n|---|\n" + "".join(f"| {i} |\n" for i in ids)
         body = "## 5. Detailed findings\n" + "".join(self.five_lines(i + 1, *r) for i, r in enumerate(rows))
-        return self.run_check([finding(i + 1) for i in range(len(rows))], table + body, " ".join(ids))
+        return self.run_check([finding(i + 1) for i in range(len(rows))], table + "\n## 8. Run log\n" + body, " ".join(ids))
 
     def test_wrong_that_repeats_the_fix(self):
         rc, out = self.many([("Escape message bodies and agent output with the escaped form.",

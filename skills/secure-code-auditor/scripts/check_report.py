@@ -185,6 +185,8 @@ def check(folder: Path) -> tuple[list[str], int, list[str]]:
     problems: list[str] = []
     if not plan:
         problems.append("FIX_PLAN.md is missing")
+    if not re.search(r"^#{1,3}\s.*\brun log\b", report, re.M | re.I):
+        problems.append(f"no \"Run log\" section in {reports[-1].name}; `fix` and `verify` add their line there")
     for f in findings:
         fid, status = f["id"].upper(), f["status"]
         if status == "false_positive":
